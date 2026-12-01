@@ -606,6 +606,39 @@ class TestSnapshotVols(unittest.TestCase):
             self.assertAlmostEqual(float(anchor["repo"]), 0.0, delta=1e-9)
 
 
+class TestSmileSurface(unittest.TestCase):
+    """``SmileSurface``: the surface from the stored smiles of a snapshot, without the fit, at any maturity and
+    strike; on the stored grid it is the stored surface."""
+
+    def test_stored_grid_reproduced(self):
+        """Quotes of an earlier session (reference spot 1% above the snapshot spot): the surface rebuilt from
+        ``eq_vol_calibration.csv`` on the stored grid = ``eq_vol.csv`` (1e-9), on the reference spot of the quotes;
+        a grid of its own (absolute strikes, maturities between and beyond the expiries) is finite, and a sub-grid of
+        stored nodes gives the stored vols."""
+        tq.Settings.evaluation_date = EVAL_DATE
+        frame = quotes("European")
+        frame = frame.assign(ticker="X", ccy="EUR", expiry=[e.isoformat() for e in frame["expiry"]],
+                             last=np.nan, quote_date=EVAL_DATE.isoformat(), ref_spot=S0 * 1.01,
+                             spot_source="close of the quote session")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = make_market(0.0).to_folder(tmp, "1200")
+            frame.to_csv(folder / "eq_option_quotes.csv", index=False)
+            calibrate_snapshot_vols(folder)
+            mkt = MarketEnvironment.from_folder(tmp, EVAL_DATE, "1200")
+            eq = mkt.get_equity("X")
+            cal = pd.read_csv(folder / "eq_vol_calibration.csv")
+            smiles = tq.SmileSurface.from_calibration(eq, cal[cal["ticker"] == "X"])
+            surf = eq.vol_surface
+            tenors, strikes = [float(t) for t in surf.maturity], [float(k) for k in surf.strike]
+            np.testing.assert_allclose(smiles.vols(tenors, strikes), surf.volatility_matrix.numpy(), rtol=0, atol=1e-9)
+            own_t = [0.3, 1.0, 2.5, 7.0]
+            own_k = [60.0 + 5.0 * i for i in range(17)]
+            grid = smiles.vols(own_t, own_k)
+            self.assertTrue(np.isfinite(grid).all())
+            np.testing.assert_allclose(smiles.vols([tenors[2]], strikes[3:6]), surf.volatility_matrix.numpy()[2:3, 3:6],
+                                       rtol=0, atol=1e-9)
+
+
 class TestDividendExtrapolation(unittest.TestCase):
     """Index dividends beyond the projections at a constant yield (``extrapolate_dividends``)."""
 

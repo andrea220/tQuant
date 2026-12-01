@@ -87,6 +87,88 @@ function volTable(id, expiries, colLabels, matrix, scale, d = 2) {
   $(id).innerHTML = table(cols, expiries.map((e, i) => ({ expiry: e, row: matrix[i] })));
 }
 
+// ---------- equity: the surface on a grid of the user (no fit: the stored smiles) ----------
+const num = (x) => Number(String(x).trim().replace(",", "."));
+const niceStep = (x) => {                                    // 1, 2, 2.5, 5 x a power of ten, about x
+  const p = 10 ** Math.floor(Math.log10(x));
+  return [1, 2, 2.5, 5, 10].map((m) => m * p).reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a));
+};
+const fmtStrike = (k) => String(+k.toFixed(6));
+
+function openInterpolate() {
+  $("eq-int-panel").classList.remove("hidden");
+  document.body.classList.add("modal-open");
+  $("eq-int-title").firstChild.textContent = `${state.item}: interpolate surface `;
+  $("eq-int-status").textContent = "";
+  if (state.spot && !$("eq-int-spread").value) {            // defaults: the spot on a round step of about 2.5%
+    const step = niceStep(0.025 * state.spot);
+    $("eq-int-spread").value = fmtStrike(step);
+    $("eq-int-reference").value = fmtStrike(Math.round(state.spot / step) * step);
+  }
+  showIntGrid();
+}
+
+function closeInterpolate() {                                // nothing is kept: the matrix goes with the popup
+  $("eq-int-panel").classList.add("hidden");
+  document.body.classList.remove("modal-open");
+  $("eq-int-matrix").innerHTML = "";
+  $("eq-int-note").textContent = "";
+  $("eq-int-copy").disabled = true;
+  state.intCopy = null;
+}
+
+function showIntGrid() {
+  const ref = num($("eq-int-reference").value), n = num($("eq-int-n").value), sp = num($("eq-int-spread").value);
+  $("eq-int-grid").textContent = [ref, n, sp].every(Number.isFinite) && n >= 0
+    ? `${2 * n + 1} strikes per maturity, from ${fmtStrike(ref - n * sp)} to ${fmtStrike(ref + n * sp)}` : "";
+}
+
+async function runInterpolate() {
+  $("eq-int-status").textContent = "Interpolating…";
+  $("eq-int-run").disabled = true;
+  try {
+    const res = await fetch(`/api/market/equity/${encodeURIComponent(state.item)}/interpolate`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: state.date, set: state.set, maturities: $("eq-int-maturities").value,
+        reference: num($("eq-int-reference").value), strikes_per_side: num($("eq-int-n").value),
+        spread: num($("eq-int-spread").value) }) });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || res.statusText);
+    const cell = (v) => (v === null ? "" : v.toFixed(2));
+    const head = `<tr><th>Maturity</th>${d.strikes.map((k) => `<th>${fmtStrike(k)}</th>`).join("")}</tr>`;
+    const body = d.maturities.map((m, i) => `<tr${d.extrapolated[i] ? ' class="extrapolated"' : ""}><td>${m}`
+      + `${d.extrapolated[i] ? " *" : ""}</td>${d.vols[i].map((v) => `<td class="num">${cell(v)}</td>`).join("")}</tr>`)
+      .join("");
+    $("eq-int-matrix").innerHTML = `<table class="int-table"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+    // copied with the headers, tab-separated: Maturity and the strikes, then each date and its vols in %
+    state.intCopy = [["Maturity", ...d.strikes.map(fmtStrike)],
+      ...d.maturities.map((m, i) => [m, ...d.vols[i].map(cell)])].map((r) => r.join("\t")).join("\n");
+    $("eq-int-copy").disabled = false;
+    const n = d.extrapolated.filter(Boolean).length;
+    $("eq-int-note").textContent = `Implied vols in % of the snapshot's surface (the smiles fitted to the listed options: `
+      + `interpolated in time, extrapolated beyond the last listed expiry, ${d.last_expiry}). Strikes absolute, on the `
+      + `reference spot of the options (${fmtStrike(d.ref_spot)}).`
+      + (n ? ` * ${n} maturit${n > 1 ? "ies" : "y"} after the last listed expiry: extrapolated, no quote behind.` : "");
+    $("eq-int-status").textContent = `${d.maturities.length} maturities x ${d.strikes.length} strikes`;
+  } catch (e) {
+    $("eq-int-status").innerHTML = `<span class="error">${e.message}</span>`;
+  } finally {
+    $("eq-int-run").disabled = false;
+  }
+}
+
+async function copyInterpolated() {
+  if (!state.intCopy) return;
+  const button = $("eq-int-copy");
+  try {
+    await copyText(state.intCopy);
+    button.textContent = "Copied";
+  } catch (e) {
+    button.textContent = "Copy failed";
+  }
+  setTimeout(() => { button.textContent = "Copy"; }, 1500);
+}
+
 // ---------- equity: fit to the listed options ----------
 async function openFit() {
   $("eq-fit-panel").classList.remove("hidden");
@@ -214,6 +296,7 @@ function renderEquity(d) {
       ...v.expiries.map((e, i) => [e, rows[i], ...v.matrix[i].map((x) => (100 * x).toFixed(4))])]
       .map((r) => r.join("\t")).join("\n");
     $("eq-vol-copy").disabled = false;
+    state.spot = s.spot;
     // the labels in a fixed-width box so that the dates line up in one column
     volTable("eq-vol", rows.map((r, i) => `<span style="white-space: nowrap"><span style="display: inline-block; `
       + `min-width: 4.6em">${r}</span><span class="muted">${v.expiries[i]}</span></span>`), v.moneyness.map((m) => `${(100 * m).toFixed(1).replace(/\.0$/, "")}%`
@@ -522,6 +605,12 @@ async function init() {
   $("eq-smile-expiry").addEventListener("change", marketSmile);
   $("eq-vol-copy").addEventListener("click", copySurface);
   $("eq-fit-open").addEventListener("click", openFit);
+  $("eq-int-open").addEventListener("click", openInterpolate);
+  $("eq-int-close").addEventListener("click", closeInterpolate);
+  $("eq-int-panel").addEventListener("click", (e) => { if (e.target === $("eq-int-panel")) closeInterpolate(); });
+  $("eq-int-run").addEventListener("click", runInterpolate);
+  $("eq-int-copy").addEventListener("click", copyInterpolated);
+  ["eq-int-reference", "eq-int-n", "eq-int-spread"].forEach((id) => $(id).addEventListener("input", showIntGrid));
   const closeFit = () => { $("eq-fit-panel").classList.add("hidden"); document.body.classList.remove("modal-open"); };
   $("eq-fit-close").addEventListener("click", closeFit);
   $("eq-fit-panel").addEventListener("click", (e) => { if (e.target === $("eq-fit-panel")) closeFit(); });   // backdrop

@@ -54,8 +54,9 @@
           </div>
         </div>
         <div class="panel">
-          <h2>Implied volatility surface <button id="eq-vol-copy" class="secondary compact">Copy surface</button>
-            <button id="eq-fit-open" class="secondary compact">Fit view</button></h2>
+          <h2 class="head-with-right">Implied volatility surface <button id="eq-vol-copy" class="secondary compact">Copy surface</button>
+            <button id="eq-int-open" class="secondary compact">Interpolate surface</button>
+            <button id="eq-fit-open" class="secondary compact head-right">Fit view</button></h2>
           <div id="eq-vol" class="hscroll"></div>
           <div class="grid2" style="margin-top: 14px">
             <div id="eq-chart-smiles" class="chart"></div>
@@ -72,6 +73,36 @@
             <div id="eq-smile-summary"></div>
           </div>
         </div>
+        <div class="modal hidden" id="eq-int-panel">
+        <div class="modal-box panel" role="dialog" aria-modal="true" aria-labelledby="eq-int-title">
+          <div class="modal-head">
+            <h2 id="eq-int-title">Interpolate surface <span id="eq-int-status" class="muted"></span></h2>
+            <button id="eq-int-close" class="modal-close" aria-label="Close">&times;</button>
+          </div>
+          <div class="int-form">
+            <div class="field">
+              <label for="eq-int-maturities">Maturities <span class="muted">(dd/mm/yy, one per line)</span></label>
+              <textarea id="eq-int-maturities" rows="8" spellcheck="false" placeholder="18/12/26&#10;19/03/27&#10;17/12/27"></textarea>
+            </div>
+            <div class="int-numbers">
+              <div class="field"><label for="eq-int-reference">Reference</label>
+                <input id="eq-int-reference" type="text" inputmode="decimal"></div>
+              <div class="field"><label for="eq-int-n">Strikes above / below</label>
+                <input id="eq-int-n" type="text" inputmode="numeric" value="20"></div>
+              <div class="field"><label for="eq-int-spread">Spread</label>
+                <input id="eq-int-spread" type="text" inputmode="decimal"></div>
+              <p id="eq-int-grid" class="muted"></p>
+              <div class="int-buttons">
+                <button id="eq-int-run" class="compact">Interpolate</button>
+                <button id="eq-int-copy" class="secondary compact" disabled>Copy</button>
+              </div>
+            </div>
+          </div>
+          <div id="eq-int-matrix" class="hscroll"></div>
+          <p id="eq-int-note" class="note"></p>
+        </div>
+        </div>
+
         <div class="modal hidden" id="eq-fit-panel">
         <div class="modal-box panel" role="dialog" aria-modal="true" aria-labelledby="eq-fit-title">
           <div class="modal-head">

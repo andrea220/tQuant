@@ -331,3 +331,14 @@ label.choice input { width: auto; margin-top: 2px; }
 .corr-table th, .corr-table td { text-align: center; }
 .corr-table input.corr-cell { width: 70px; text-align: right; font-variant-numeric: tabular-nums; }
 .corr-table input.corr-cell.edited { background: #fff6e0; border-color: #e8833a; }
+/* Market Data: Interpolate surface popup */
+.int-form { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 12px; }
+.int-form .field textarea { width: 180px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; resize: vertical; }
+.int-numbers { display: flex; flex-direction: column; gap: 8px; min-width: 200px; }
+.int-numbers input { width: 140px; }
+.int-buttons { display: flex; gap: 8px; }
+.int-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.int-table tr.extrapolated td { color: var(--muted); }
+/* a panel heading with a button on its right edge (Market Data: Fit view above the vol matrix) */
+.panel h2.head-with-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.panel h2.head-with-right .head-right { margin-left: auto; }

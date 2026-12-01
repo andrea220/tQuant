@@ -22,7 +22,8 @@ import tensorquant as tq
 
 from .views.calibration import (CalibrationRuns, save_flags, set_folder, set_view, sets_view, slv_check, slv_monitor,
                                 test_view, underlying_view, universe_view)
-from .views.market import catalog, equity_tickers, fit_view, fx_view, market_view, rates_view, snapshots
+from .views.market import (catalog, equity_tickers, fit_view, fx_view, interpolate_view, market_view, rates_view,
+                           snapshots, stored_smiles)
 from .views.tradepad import ModelCache, describe_trade, market_inputs, price_trade
 from .views.tradepad import catalog as tradepad_catalog
 from .paths import MARKETDATA
@@ -195,6 +196,24 @@ def market_equity_fit(ticker: str, date: Optional[str] = None, set: Optional[str
         return fit_view(mkt, ticker, folder)
 
     return _view("fit", ticker, date, set, build)
+
+
+@app.post("/api/market/equity/{ticker}/interpolate")
+def market_equity_interpolate(ticker: str, body: dict = Body(...)) -> dict:
+    """The vol surface of the snapshot on a grid of the user (maturities, reference, strikes per side, spread): from
+    the stored smiles, no fit (the smiles prepared once per snapshot and underlying)."""
+    date, calibration_set = body.get("date"), body.get("set")
+
+    def build(mkt):
+        folder = MARKET_DATA / mkt.evaluation_date.strftime("%Y%m%d") / str(mkt.calibration_set)
+        return stored_smiles(mkt, ticker, folder)
+
+    try:
+        smiles = _view("smiles", ticker, date, calibration_set, build)
+        with engine.lock:
+            return interpolate_view(engine.snapshot(date, calibration_set), smiles, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/market/rates/{ccy}/{curve}")

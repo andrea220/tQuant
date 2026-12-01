@@ -766,3 +766,12 @@ Order of the refactor: 1. market & time handles → 2. equity (analytic) → 3. 
       its Friday is not listed (SPX on 2026-11-26 had both 17/12 and 18/12, and the Monday 30/11 as second expiry).
       Chain cache version 5 (the chains are downloaded again). Test (`marketdata/tests/test_options.py`): dailies
       out, monthly on the 1st-4th Friday, holiday Thursday, 1-day Friday kept.
+- [x] Interpolate surface (Market Data). `SmileSurface` (`equityvol.py`): the second stage of `build_equity_vol` (wings,
+      calendar step, PCHIP in time, extrapolation) on any maturities and absolute strikes from fitted smiles;
+      `from_calibration` reads them from `eq_vol_calibration.csv`, forwards on the quotes' `ref_spot` (SOXX on
+      2026-11-26: options on 123.55, snapshot spot 127.98). On the stored grids it reproduces `eq_vol.csv` (10 surfaces
+      of 2026-11-13 / 26 within 5e-5 vol pts, SX5E 2026-11-26 0.045 at one 2Y node). tqstudio: popup with maturities
+      pasted from MX (`dd/mm/yy`, one per line), reference, strikes above / below, spread; matrix of vols in % (2
+      decimals), maturities after the last listed expiry flagged, Copy with the headers, nothing stored (SX5E, 6
+      dates x 41 strikes: 5 s the first time, 3 s after). Tests: `test_equity_vol.py` (stored grid reproduced on the
+      reference spot of an earlier session, own grid), `test_tqstudio_interpolate.py`.

@@ -87,7 +87,7 @@ from ..pricers.black import bjerksund_stensland_calc, blackscholes_calc
 from ..timehandles.daycounter import DayCounter, DayCounterConvention
 
 __all__ = ["implied_volatility", "implied_forward", "implied_repo_curve", "black_implied_vol", "LognormalMixture",
-           "build_equity_vol", "calibrate_snapshot_vols", "implied_spot", "listed_tenors", "GRID_TENORS",
+           "build_equity_vol", "SmileSurface", "calibrate_snapshot_vols", "implied_spot", "listed_tenors", "GRID_TENORS",
            "GRID_MONEYNESS"]
 
 # Bjerksund-Stensland is finite and increasing in the vol on this range (NaN below ~1.5%, below the European
@@ -706,6 +706,92 @@ def _fill_wings(log_m: np.ndarray, vols: np.ndarray) -> np.ndarray:
     return out
 
 
+
+class SmileSurface:
+    """The surface from the fitted smiles of the expiries, at any maturity and strike: the wings beyond the quotes,
+    the calendar step, the PCHIP of the total variance in time, the extrapolation beyond the last expiry (the second
+    stage of :func:`build_equity_vol`, without the fit). The wings and the at-the-money term structure are prepared
+    once, so a grid of any size is quick.
+
+    Args:
+        equity (Equity): The underlying with its repo curve (the forward of the grid points).
+        times: Year fractions of the expiries (ACT/365), ascending.
+        mixtures: Their :class:`LognormalMixture` smiles.
+        k_lo, k_hi: Log forward moneyness of the outermost quotes of each expiry.
+        atm_vols: At-the-money vols of the smiles (the Heston-like term structure beyond the last expiry).
+    """
+
+    def __init__(self, equity: Equity, times, mixtures, k_lo, k_hi, atm_vols):
+        order = np.argsort(np.asarray(times, dtype=float))
+        self.equity = equity
+        self.times = np.asarray(times, dtype=float)[order]
+        self.mixtures = [list(mixtures)[i] for i in order]
+        lo, hi = np.asarray(k_lo, dtype=float)[order], np.asarray(k_hi, dtype=float)[order]
+        self.specs = [_wing_spec(m, t, a, b) for m, t, a, b in zip(self.mixtures, self.times, lo, hi)]
+        self.sigma_h = _heston_atm(self.times, np.asarray(atm_vols, dtype=float)[order])
+
+    @classmethod
+    def from_calibration(cls, equity: Equity, calibration: pd.DataFrame) -> "SmileSurface":
+        """The smiles stored in a snapshot (``eq_vol_calibration.csv`` rows of the underlying: ``t``, ``k_lo``,
+        ``k_hi``, ``atm_vol``, the mixture parameters ``weights``, ``means``, ``stdevs``, ``default``, and
+        ``ref_spot``). The forwards are those of the snapshot's equity (repo curve, dividends) on the reference spot
+        of the quotes, the spot the surface was calibrated on (:func:`calibrate_snapshot_vols`; it can differ from
+        the snapshot spot when the options are of an earlier session): the stored grid is reproduced."""
+        rows = calibration[calibration["weights"].notna()] if "weights" in calibration else calibration.iloc[0:0]
+        if rows.empty:
+            raise ValueError(f"no fitted smile of {equity.ticker} in the calibration")
+        mixtures = [LognormalMixture(json.loads(r["weights"]), json.loads(r["means"]), json.loads(r["stdevs"]),
+                                     float(r["default"])) for _, r in rows.iterrows()]
+        if "ref_spot" in rows and np.isfinite(float(rows["ref_spot"].iloc[0])):
+            equity = Equity(equity.ticker, equity.currency, tf.Variable(float(rows["ref_spot"].iloc[0]), dtype=DTYPE),
+                            equity.discount_curve, equity.repo, equity.dividends, equity.div_yield, None)
+        return cls(equity, rows["t"], mixtures, rows["k_lo"], rows["k_hi"], rows["atm_vol"])
+
+    def vols(self, tenors, strikes) -> np.ndarray:
+        """Implied vols ``[n_tenors, n_strikes]`` at the maturities *tenors* (years) and the absolute *strikes*."""
+        times, mixtures, specs = self.times, self.mixtures, self.specs
+        strikes = np.asarray(strikes, dtype=float)
+        matrix = np.empty((len(tenors), len(strikes)))
+        for i, t in enumerate(tenors):
+            t = float(t)
+            x = strikes / float(self.equity.forward(t))                      # forward moneyness K / F(t)
+            # every expiry at this forward moneyness, then the calendar step: raised to the earlier expiries where
+            # lower, a reliable point only by earlier reliable ones (an unreliable tail never moves a quote or a
+            # reliable wing)
+            pairs = [_smile_w(m, tt, np.log(x), sp) for m, tt, sp in zip(mixtures, times, specs)]
+            w_exp = np.array([w for w, _ in pairs])
+            rel = np.array([r for _, r in pairs])
+            best_rel = np.full(len(x), np.nan)                               # max of the earlier reliable points
+            for j in range(len(times)):
+                if j:
+                    w_exp[j] = np.fmax(w_exp[j], np.where(rel[j], best_rel, w_exp[j - 1]))
+                best_rel = np.fmax(best_rel, np.where(rel[j], w_exp[j], np.nan))
+            if t <= times[0]:
+                vols = np.sqrt(w_exp[0] / times[0])
+            elif t >= times[-1]:
+                ext = _extrapolate(mixtures[-1], times[-1], t) if t > times[-1] else mixtures[-1]
+                target, atm = self.sigma_h(t), float(ext.implied_vols(1.0, [1.0], t)[0])
+                if t > times[-1] and np.isfinite(atm) and atm < target:
+                    def gap(beta):
+                        scaled = LognormalMixture(ext.weights, ext.means, beta * ext.stdevs, ext.default)
+                        return float(scaled.implied_vols(1.0, [1.0], t)[0]) - target
+                    beta = brentq(gap, 1.0, 5.0)
+                    ext = LognormalMixture(ext.weights, ext.means, beta * ext.stdevs, ext.default)
+                scale = np.sqrt(t / times[-1])                     # quote edges carried in ln(K/F) / sqrt(t)
+                sp = specs[-1] if t == times[-1] else _wing_spec(ext, t, specs[-1]["k_lo"] * scale,
+                                                                 specs[-1]["k_hi"] * scale)
+                w_ext, _ = _smile_w(ext, t, np.log(x), sp)
+                vols = np.sqrt(np.fmax(w_ext, w_exp[-1]) / t)      # not below the last expiry
+            else:
+                w_fit = w_exp.copy()
+                for j, tt in enumerate(times):             # far strikes of a short expiry: no implied vol (price 0)
+                    if not np.isfinite(w_fit[j]).all():
+                        w_fit[j] = _fill_wings(np.log(x), np.sqrt(w_fit[j] / tt)) ** 2 * tt
+                vols = np.sqrt(PchipInterpolator(times, w_fit, axis=0)(t) / t)   # PCHIP keeps the monotonicity
+            matrix[i] = _fill_wings(np.log(x), vols)
+        return matrix
+
+
 def build_equity_vol(equity: Equity, quotes: pd.DataFrame, dividend_model: str = "continuous", n: int = 4,
                      settlement_weight: float = 0.25, min_quotes: int = MIN_QUOTES, min_repo_days: int = 30, tenors=None,
                      moneyness=GRID_MONEYNESS) -> tuple[VolatilitySurface, RateCurve, pd.DataFrame]:
@@ -814,48 +900,10 @@ def build_equity_vol(equity: Equity, quotes: pd.DataFrame, dividend_model: str =
     for idx in good.index:                                # the report shows the smiles used
         for column in ("mixture", "fit_rms", "atm_vol", "smile_from", "quote_vols"):
             report.at[idx, column] = good.at[idx, column]
-    times = good["t"].to_numpy(float)
-    mixtures = list(good["mixture"])
-    specs = [_wing_spec(m, tt, lo, hi) for m, tt, lo, hi in zip(mixtures, times, good["k_lo"], good["k_hi"])]
-    sigma_h = _heston_atm(times, good["atm_vol"].to_numpy(float))
+    smiles = SmileSurface(view, good["t"], good["mixture"], good["k_lo"], good["k_hi"], good["atm_vol"])
     m_grid = np.asarray(moneyness, dtype=float)
-    tenors = listed_tenors(times) if tenors is None else list(tenors)
-    matrix = np.empty((len(tenors), len(m_grid)))
-    for i, t in enumerate(tenors):
-        x = spot * m_grid / float(view.forward(t))                       # forward moneyness K / F(t)
-        # every expiry at this forward moneyness, then the calendar step: raised to the earlier expiries where lower,
-        # a reliable point only by earlier reliable ones (an unreliable tail never moves a quote or a reliable wing)
-        pairs = [_smile_w(m, tt, np.log(x), sp) for m, tt, sp in zip(mixtures, times, specs)]
-        w_exp = np.array([w for w, _ in pairs])
-        rel = np.array([r for _, r in pairs])
-        best_rel = np.full(len(x), np.nan)                               # max of the earlier reliable points
-        for j in range(len(times)):
-            if j:
-                w_exp[j] = np.fmax(w_exp[j], np.where(rel[j], best_rel, w_exp[j - 1]))
-            best_rel = np.fmax(best_rel, np.where(rel[j], w_exp[j], np.nan))
-        if t <= times[0]:
-            vols = np.sqrt(w_exp[0] / times[0])
-        elif t >= times[-1]:
-            ext = _extrapolate(mixtures[-1], times[-1], t) if t > times[-1] else mixtures[-1]
-            target, atm = sigma_h(t), float(ext.implied_vols(1.0, [1.0], t)[0])
-            if t > times[-1] and np.isfinite(atm) and atm < target:
-                def gap(beta):
-                    scaled = LognormalMixture(ext.weights, ext.means, beta * ext.stdevs, ext.default)
-                    return float(scaled.implied_vols(1.0, [1.0], t)[0]) - target
-                beta = brentq(gap, 1.0, 5.0)
-                ext = LognormalMixture(ext.weights, ext.means, beta * ext.stdevs, ext.default)
-            scale = np.sqrt(t / times[-1])                         # quote edges carried in ln(K/F) / sqrt(t)
-            sp = specs[-1] if t == times[-1] else _wing_spec(ext, t, specs[-1]["k_lo"] * scale,
-                                                             specs[-1]["k_hi"] * scale)
-            w_ext, _ = _smile_w(ext, t, np.log(x), sp)
-            vols = np.sqrt(np.fmax(w_ext, w_exp[-1]) / t)          # not below the last expiry
-        else:
-            w_fit = w_exp.copy()
-            for j, tt in enumerate(times):                 # far strikes of a short expiry: no implied vol (price 0)
-                if not np.isfinite(w_fit[j]).all():
-                    w_fit[j] = _fill_wings(np.log(x), np.sqrt(w_fit[j] / tt)) ** 2 * tt
-            vols = np.sqrt(PchipInterpolator(times, w_fit, axis=0)(t) / t)   # PCHIP keeps the monotonicity
-        matrix[i] = _fill_wings(np.log(x), vols)
+    tenors = listed_tenors(smiles.times) if tenors is None else list(tenors)
+    matrix = smiles.vols(tenors, spot * m_grid)
     surface = VolatilitySurface(reference_date=reference, calendar=None,
                                 daycounter=DayCounter(DayCounterConvention.Actual365),
                                 strike=[float(k) for k in spot * m_grid], maturity=[float(t) for t in tenors],

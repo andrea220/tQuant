@@ -174,6 +174,13 @@ The surface and the repo curve are built right after the download by \code{calib
 (\code{calibration/equityvol.py}): implied forward and repo per expiry, a smile per expiry, the surface on the
 listed expiries. The method (filters, de-Americanization, repo, lognormal-mixture smiles, interpolation and
 extrapolation) is in \emph{Models and Pricing}, Equity volatilities, Construction from listed options.
+\code{build\_equity\_vol} fits the smiles, then \code{SmileSurface} builds the grid from them (wings, calendar step,
+PCHIP in time, extrapolation); the fitted smiles are stored in \code{eq\_vol\_calibration.csv} (mixture parameters,
+quote edges, at-the-money vol, \code{ref\_spot}), so \code{SmileSurface.from\_calibration} gives the same surface on
+any grid without fitting again (on the stored grid it reproduces \code{eq\_vol.csv}; the forwards on the reference spot
+of the quotes). The Market Data page of tqstudio uses it for \emph{Interpolate surface}: maturities pasted as
+\code{dd/mm/yy}, absolute strikes reference $\pm$ $n$ spreads, vols in \% copied with the headers (the smiles prepared
+once per snapshot and underlying).
 
 % ─────────────────────────────────────────────────────────────────────────────
 \subsection{Interest-rate curves: data and bootstrap}\label{sec:arch-ir-data}

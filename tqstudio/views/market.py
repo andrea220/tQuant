@@ -394,3 +394,85 @@ def _equity_view(mkt: tq.MarketEnvironment, ticker: str) -> dict:
 
     return {"summary": summary, "forwards": forwards, "forward_curve": forward_curve, "dividends": dividends,
             "repo": repo, "vol": vol, "correlations": correlations}
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# interpolate the surface on a grid of the user (Market Data > Interpolate surface)
+# ----------------------------------------------------------------------------------------------------------------
+
+MAX_STRIKES_PER_SIDE = 200
+
+
+def stored_smiles(mkt: tq.MarketEnvironment, ticker: str, folder: Path) -> tq.SmileSurface:
+    """The fitted smiles of *ticker* stored in the snapshot (``eq_vol_calibration.csv``), ready for any grid."""
+    path = Path(folder) / "eq_vol_calibration.csv"
+    if not path.is_file():
+        raise ValueError("no vol calibration in this snapshot (eq_vol_calibration.csv)")
+    calibration = pd.read_csv(path)
+    return tq.SmileSurface.from_calibration(mkt.get_equity(ticker), calibration[calibration["ticker"] == ticker])
+
+
+def parse_maturities(text: str, today) -> list:
+    """Maturities pasted one per line as ``dd/mm/yy`` (``dd/mm/yyyy`` too; blank lines ignored), in their order.
+
+    Raises:
+        ValueError: A line that is not a date, or a date not after *today*, with its line number.
+    """
+    out = []
+    for n, line in enumerate(str(text or "").splitlines(), start=1):
+        item = line.strip()
+        if not item:
+            continue
+        parsed = None
+        for fmt in ("%d/%m/%y", "%d/%m/%Y"):
+            try:
+                parsed = datetime.strptime(item, fmt).date()
+                break
+            except ValueError:
+                continue
+        if parsed is None:
+            raise ValueError(f"line {n}: '{item}' is not a date dd/mm/yy")
+        if parsed <= today:
+            raise ValueError(f"line {n}: {item} is not after the snapshot date {today.strftime('%d/%m/%y')}")
+        out.append(parsed)
+    if not out:
+        raise ValueError("no maturity: paste the dates, one per line (dd/mm/yy)")
+    return out
+
+
+def interpolate_view(mkt: tq.MarketEnvironment, smiles: tq.SmileSurface, request: dict) -> dict:
+    """Implied vols on the grid of *request*: ``maturities`` (text, one ``dd/mm/yy`` per line), ``reference`` (the
+    central strike), ``strikes_per_side`` (``n``: the reference and ``n`` strikes above and below), ``spread`` (the
+    step between two strikes); absolute strikes. The vols are the snapshot's surface (its stored smiles: the
+    wings, the interpolation in time and the extrapolation beyond the last expiry), in %.
+
+    Returns:
+        dict: ``maturities`` (``dd/mm/yy``), ``strikes``, ``vols`` ``[n_maturities, n_strikes]`` in %,
+        ``extrapolated`` (per maturity: after the last listed expiry), ``last_expiry``, ``ref_spot``.
+
+    Raises:
+        ValueError: Invalid inputs (dates, a non-positive reference or spread, a strike <= 0).
+    """
+    today = mkt.evaluation_date
+    maturities = parse_maturities(request.get("maturities", ""), today)
+    try:
+        reference = float(request.get("reference"))
+        spread = float(request.get("spread"))
+        n = int(request.get("strikes_per_side"))
+    except (TypeError, ValueError):
+        raise ValueError("reference, strikes above / below and spread must be numbers")
+    if reference <= 0 or spread <= 0:
+        raise ValueError("the reference and the spread must be positive")
+    if not 0 <= n <= MAX_STRIKES_PER_SIDE:
+        raise ValueError(f"strikes above / below: between 0 and {MAX_STRIKES_PER_SIDE}")
+    strikes = [reference + i * spread for i in range(-n, n + 1)]
+    if strikes[0] <= 0:
+        raise ValueError(f"the lowest strike is {strikes[0]:g}: lower the spread or the number of strikes")
+    tenors = [(d - today).days / 365.0 for d in maturities]          # ACT/365, as the surface
+    vols = smiles.vols(tenors, strikes)
+    last = float(smiles.times[-1])
+    return {"maturities": [d.strftime("%d/%m/%y") for d in maturities], "strikes": strikes,
+            "vols": [[None if not np.isfinite(v) else round(100.0 * float(v), 2) for v in row] for row in vols],
+            "extrapolated": [t > last + 1e-12 for t in tenors],
+            "last_expiry": (today + timedelta(days=int(round(last * 365)))).strftime("%d/%m/%y"),
+            "ref_spot": float(smiles.equity.spot)}
