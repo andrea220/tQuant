@@ -775,3 +775,16 @@ Order of the refactor: 1. market & time handles → 2. equity (analytic) → 3. 
       decimals), maturities after the last listed expiry flagged, Copy with the headers, nothing stored (SX5E, 6
       dates x 41 strikes: 5 s the first time, 3 s after). Tests: `test_equity_vol.py` (stored grid reproduced on the
       reference spot of an earlier session, own grid), `test_tqstudio_interpolate.py`.
+- [x] **Review of the equity vol surface construction and the implied repo** (Equity, first step). Code
+      (`calibration/equityvol.py`): implied vols (European / American), implied forwards (parity, de-Americanization,
+      secant iteration, oscillating pairs), repo curve, implied spot reviewed against their tests, nothing to fix (no
+      duplicated strikes in the real snapshots: one root per expiry from the download); the expiry selection changed
+      to weekly Fridays (above). Models and Pricing rewritten step by step (quote filters, settlement rule, the
+      mixture: model price, value zero, initial guess and optimisation; guided expiries, straight wings, beyond the
+      last expiry with the at-the-money term structure), Architecture (expiry selection, `SmileSurface`). Exercises:
+      seven Q/A on the construction (why a mixture, the fit and the vol floor, the mass at zero, settlement prices,
+      short expiries, straight wings and the density margin, beyond the last expiry). Notebook
+      `equity_vol_calibration.ipynb`: §5 with the lognormals' symbols and the value zero, §5.4 initial guess, §6.1
+      start against end (AAPL 1Y: rms 2.7 -> 0.03 vol pts), §7 split (grid, wings with the junction and min g,
+      guided expiries, between the expiries, beyond the last, the surface on any grid with `SmileSurface`); runs top
+      to bottom in about 45 s. No separate implied-repo notebook: its §3 covers the forward and the repo step by step.

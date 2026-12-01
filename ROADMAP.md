@@ -30,25 +30,16 @@ equity vol surfaces from the listed options (lognormal mixture per expiry with a
 straight wings beyond the quotes, calendar step, settlement prices only without a bid / ask market, guided expiries
 with a wing free of quotes), repo curves, index dividends implied with the repo held.
 
-1. [ ] **Review of the equity vol surface construction and the implied repo** (first step), with the study material.
-   Walk through the code and its tests (`calibration/equityvol.py`, `tests/test_equity_vol.py`), fix what the review
-   finds, and write the documents and notebooks (`study/`, rules in `study/CLAUDE.md`): implied vols from the listed
-   options (European / American, bid / ask, settlement prices, quote times), implied forwards and the repo curve
-   (put-call parity, de-Americanization), the lognormal mixture per expiry (vol floor, no point mass, the fit),
-   straight wings beyond the quotes with the density margin, guided narrow and short expiries (under 7 days: 90%-110%
-   only), the grid 30%-200% and the interpolation in time (calendar step), implied spot of the indices; the matching
-   sections of *Models and Pricing* (`market_handles.tex`) and *Architecture*, `\Theory` / `\Practice` Q/A in
-   `chapters/equity.tex`, the notebooks (`equity_vol_calibration.ipynb` updated, one on the implied repo).
-2. [ ] **Index dividends from dividend futures.** The Bloomberg projections (`BDVD_PROJ_DIV_INDX_PTS`) cover about
+1. [ ] **Index dividends from dividend futures.** The Bloomberg projections (`BDVD_PROJ_DIV_INDX_PTS`) cover about
    3 years and the listed options with a bid / ask market about 2 (SX5E on 2026-11-13: quoted to Dec-2028); beyond,
    the dividends are projected at a constant yield with the repo held (SX5E 3.10%, about 202-210 points a year, where
    the settlement prices of the 2029-2032 options gave 155-168). Eurex dividend futures (SX5E, yearly to about 10
    years) give the market dividends of each year: download them, use them for the years they quote (repo implied
    from the options with those dividends), the constant yield only beyond.
-3. [ ] **SPX implied dividends.** On 2026-11-13 the dividends implied by the listed forwards fell to about 55 points
+2. [ ] **SPX implied dividends.** On 2026-11-13 the dividends implied by the listed forwards fell to about 55 points
    in 2031 (a financing spread growing with the maturity left in the dividends?). Check again with the settlement
    prices dropped (forwards from the quoted expiries only, constant yield beyond) and against the dividend futures.
-4. [ ] **Single stocks: dividends and long repo.** The Bloomberg projections are used as downloaded and the repo
+3. [ ] **Single stocks: dividends and long repo.** The Bloomberg projections are used as downloaded and the repo
    absorbs the rest of the carry: check that the implied repo of the long quoted expiries is plausible (ENI and ISP
    to 2029, AAPL and MSFT to Jan-2029) and what a projection error does to it.
 

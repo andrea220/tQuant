@@ -732,6 +732,93 @@ determined by the highest finite moment of $S_T$ (and of $1/S_T$). Products sens
 deep OTM options, digitals) depend on the extrapolation choice, so it is part of the model.
 \end{answer}
 
+\begin{question}{\Theory \diff{2}}{Why a mixture of lognormals for the smile?}
+The listed options of an expiry give a vol at twenty or thirty strikes. Why fit a distribution of $S_T$ to them
+instead of interpolating the quoted vols? \nb{equity\_vol\_calibration.ipynb}
+\end{question}
+\begin{answer}
+A curve drawn through the vols can imply a negative density between or beyond the quotes (butterfly arbitrage): call
+prices must be convex in the strike. A distribution cannot: with four lognormals (probability $p_l$, mean $\xi_l F$,
+vol $\sigma_l$) and a mass $Q$ at zero, $C(K) = \sum_l p_l\,\mathrm{Black}(\xi_l F, K, \sigma_l, T)$ is a positive
+combination of Black prices, convex in $K$, and $\sum_l p_l\,\xi_l = 1$ reprices the forward. It is a closed form
+(four Black prices per option), so the fit is fast, and it is flexible enough for an equity smile: lognormals with a
+low mean and a high vol make the put skew.
+\end{answer}
+
+\begin{question}{\Theory \Practice \diff{2}}{Fitting the mixture}
+How are the thirteen parameters of one expiry found, and why are the price errors divided by the vega? Why a floor on
+the vols $\sigma_l$? \nb{equity\_vol\_calibration.ipynb}
+\end{question}
+\begin{answer}
+Least squares on the out-of-the-money quotes: $\sum_i \big(w_i\,(V_{\mathrm{model}}(K_i) - V_{\mathrm{mkt}}(K_i)) /
+\mathcal V_i\big)^2$; a price error divided by the vega is about a vol error, so every strike counts the same and the
+optimiser needs only Black prices (no vol inversion inside). The parameters are unconstrained numbers mapped so that
+the probabilities are positive and add up to one and the forward is repriced; the start is ordered (lowest mean with
+the highest vol first) around Black at the at-the-money vol. Without a floor the fit, freer than the quotes need, puts
+a lognormal on a vol near zero, an almost point mass in the density, for hundredths of a vol point; at a quarter of
+the at-the-money vol the density is smooth. In the notebook: AAPL at one year, from 2.7 to 0.03 vol points rms.
+\end{answer}
+
+\begin{question}{\Theory \diff{2}}{The mass at zero}
+What does the probability $Q$ that $S_T = 0$ add to the four lognormals, and to which options?
+\end{question}
+\begin{answer}
+It makes the far out-of-the-money puts dearer: with $S_T = 0$ a put pays $K$, so its price gains $Q K$, while a call
+gains nothing and the options near the money barely move. Four lognormals with their vols above the floor cannot reach
+a very steep short-dated put skew (index expiries of a few weeks); a small $Q$ can. It is not identified on its own:
+the far left tail lies beyond the quotes, and the fit can put that probability on $Q$ or on a crash lognormal with
+almost the same smile.
+\end{answer}
+
+\begin{question}{\Theory \diff{1}}{Settlement prices}
+An option without a bid and an ask still has a last (settlement) price. Why is it not used when the underlying has a
+bid / ask market?
+\end{question}
+\begin{answer}
+A settlement price is an exchange mark, not a market: nobody could trade there, and it may be stale against the spot
+of the quotes (it can date from an earlier session). With a bid / ask market (enough expiries with at least three
+two-sided quotes) all the settlement prices are dropped; only an underlying without one uses them, at the last price
+with a weight of $0.25$ against the two-sided quotes.
+\end{answer}
+
+\begin{question}{\Theory \Practice \diff{2}}{An expiry quoted only near the money}
+A three-day expiry has quotes only within $95\%$--$105\%$ of the forward. How do you build its smile further out?
+\nb{equity\_vol\_calibration.ipynb}
+\end{question}
+\begin{answer}
+Its own quotes say nothing about the wings: with a few days left the far prices are tiny against their spreads and
+their vols do not measure a smile (only the quotes within $90\%$--$110\%$ are kept under seven days). The wings take
+the shape of the next complete expiry $T'$: its mixture carried to $T$ ($p_l$, $Q$, $\sigma_l$ kept, $\ln\xi_l$ scaled
+by $\sqrt{T/T'}$), scaled to the expiry's own at-the-money vol, enters the fit with a low weight ($0.1$) beyond the
+quotes, which keep a weight of 1. Near the money the smile follows the expiry, in the wings the shape of $T'$.
+\end{answer}
+
+\begin{question}{\Theory \diff{3}}{Straight wings and the density}
+Beyond the quotes the total variance is continued as a straight line in $k = \ln(K/F)$. Why is a non-negative
+density ($g \ge 0$) not enough, and the wing must keep $g \ge 0.25$?
+\end{question}
+\begin{answer}
+Gatheral's $g(k) = (1 - k w'/2w)^2 - w'^2/4\,(1/w + 1/4) + w''/2$ is the density of $S_T$ divided by the Black density
+of the same total variance. A straight line ($w'' = 0$) drops the curvature of the smile and can make $g$ small: the
+underlying almost never ends there. That is no arbitrage, but the local vol $\sigma^2_{\mathrm{loc}} = \partial_T w /
+g$ explodes on that band, and a local vol price jumps with the spot (spiky deltas). The margin keeps the local vol
+bounded; the junction of the line is searched at the edge of the quotes, then inside them, then further out, until the
+margin holds.
+\end{answer}
+
+\begin{question}{\Theory \diff{2}}{Beyond the last listed expiry}
+A single stock is listed to about two years; the surface must reach six. How is it extended?
+\nb{equity\_vol\_calibration.ipynb}
+\end{question}
+\begin{answer}
+The last smile is carried to $t$: the vols $\sigma_l$ kept, $\ln\xi_l$ scaled by $\sqrt{t/T_n}$ (the spread of the
+means grows like a standard deviation), the mass at zero halfway between constant and a constant rate. Its
+at-the-money vol is not allowed below a Heston-like term structure $\sigma_H^2(t) = \theta + (v_0 - \theta)(1 -
+e^{-\kappa t})/(\kappa t)$ fitted to the at-the-money vols of all the expiries (a low last expiry does not freeze the
+long end), and the total variance never below that of the last expiry. There is no quote behind it: for long products
+this is model risk, to be checked against an OTC reference when one exists.
+\end{answer}
+
 \begin{question}{\Theory \Practice \diff{2}}{Local vol against stochastic vol}
 Local vol and a stochastic local vol model both reprice the vanillas. Why do they give different prices for a barrier
 or a forward-start option?
