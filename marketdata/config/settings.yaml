@@ -25,7 +25,7 @@ history:
 options:
   chain_max_age_days: 7     # chains (selected expiries) kept in cache/option_chains/, refreshed weekly
   strike_range: 25%-250%    # strikes of the chains, of the spot (CHAIN_TICKERS filter): the 30%-200% targets of F
-  weekly_expiries: 2        # the first listed expiries (weekly roots included)
+  weekly_expiries: 2        # the first weekly expiries (Fridays, weekly roots included) that are not a monthly
   monthly_months: 3         # monthlies (third Friday) up to this horizon
   quarterly_months: 18      # quarterly monthlies (Mar / Jun / Sep / Dec) up to this horizon, then one a year
   max_years: 6.2

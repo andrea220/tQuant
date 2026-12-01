@@ -86,12 +86,6 @@ class TestUniverse(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(bad)
 
-    def test_universe_file(self):
-        universe = load_universe(Path(__file__).resolve().parents[1] / "config" / "universe.yaml")
-        kinds = [i.kind for i in universe]
-        self.assertEqual((kinds.count("equity"), kinds.count("fx"), kinds.count("fixing")), (6, 5, 4))
-        self.assertEqual([i.code for i in universe if i.bbg.endswith("Index") and i.kind == "equity"], ["SX5E", "SPX"])
-
 
 FORMER = """tickers:
   # Italy

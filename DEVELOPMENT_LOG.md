@@ -754,3 +754,15 @@ Order of the refactor: 1. market & time handles → 2. equity (analytic) → 3. 
 - [x] Tradepad Market Data tab: the forward at maturity in the underlying's currency and, for a quanto one, the quanto
       forward in the payment currency's measure, F exp(-rho sigma_ATM sigma_X T), recomputed when the correlation is
       edited (SPX paid in EUR on 2026-11-25, 3Y: forward 8075.07, quanto 8160.50, local vol Monte Carlo mean 8161.23).
+- [x] **Beta 1 concluded (2026-12-01)**: local vol autocallables on the real snapshots, single underlying and worst-of,
+      quanto / composite / price currency, new and live trades, autocallable swap, Tradepad (deal, market data,
+      risk with vega by tenor and skew, projections). The dividends and the autocallable validation moved after it
+      (`ROADMAP.md`: section 1 Equity, section 2 Autocallables and market data).
+- [x] Option expiries: weekly Fridays instead of the first listed. `select_expiries` takes one expiry per week (the
+      Friday, the Thursday when the Friday is a holiday; dailies Monday-Thursday out) and the first two weekly ones
+      that are not a monthly (monthly on the 1st Friday: monthly, the next two Fridays, the next monthly; on the 2nd:
+      1st Friday, monthly, 3rd Friday; later: the first two Fridays and the monthly); the current week's Friday is
+      kept however close (the 7-day rule of the surface keeps 90%-110%). A Thursday counts as a monthly only when
+      its Friday is not listed (SPX on 2026-11-26 had both 17/12 and 18/12, and the Monday 30/11 as second expiry).
+      Chain cache version 5 (the chains are downloaded again). Test (`marketdata/tests/test_options.py`): dailies
+      out, monthly on the 1st-4th Friday, holiday Thursday, 1-day Friday kept.

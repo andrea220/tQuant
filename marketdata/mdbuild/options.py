@@ -73,7 +73,7 @@ def is_weekly_root(candidate: str, root: str) -> bool:
         or candidate == root + "W"
 
 
-CHAIN_CACHE_VERSION = 4          # 4: strikes 25%-250% (3: CHAIN_TICKERS of the selected expiries, 40%-200%)
+CHAIN_CACHE_VERSION = 5          # 5: weekly Fridays, no dailies (4: strikes 25%-250%; 3: CHAIN_TICKERS of the selected expiries)
 
 
 def chain_overrides(underlying: str, expiry: str, option_type: str, strike_range: str) -> dict:
@@ -127,8 +127,21 @@ def load_chain(source, underlying: str, code: str, cache_dir: Path, today: date,
 
 
 def _monthly(d: date) -> bool:
-    """Standard monthly expiry: the third Friday (the Thursday before when the Friday is a holiday)."""
+    """Standard monthly expiry: the third Friday (the Thursday before when the Friday is a holiday: only a weekly
+    expiry of :func:`_weekly_expiries` is tested, so a Thursday daily next to a listed Friday is not one)."""
     return 15 <= d.day <= 21 and d.weekday() in (3, 4)
+
+
+def _weekly_expiries(listed: list) -> list:
+    """One expiry per week: the Friday, or the Thursday when the Friday is not listed (a holiday: Good Friday,
+    Juneteenth); the other days (daily expiries: Monday to Thursday) are left out."""
+    by_week: dict = {}
+    for e in listed:
+        if e.weekday() in (3, 4):
+            week = e.isocalendar()[:2]
+            if week not in by_week or e.weekday() == 4:
+                by_week[week] = e
+    return sorted(by_week.values())
 
 
 def _add_months(d: date, months: int) -> date:
@@ -138,14 +151,20 @@ def _add_months(d: date, months: int) -> date:
 
 def select_expiries(expiries, today: date, weekly: int = 2, monthly_months: int = 3, quarterly_months: int = 18,
                     max_years: float = 6.2) -> list[date]:
-    """Expiries to request: the first *weekly* listed, the monthlies to *monthly_months*, the quarterly monthlies
-    (Mar / Jun / Sep / Dec) to *quarterly_months*, then one a year (the nearest to mid-December) to *max_years*."""
+    """Expiries to request: the first *weekly* weekly expiries that are not a monthly (one per week: the Friday, the
+    Thursday when the Friday is a holiday; the current week's Friday included however close), the monthlies to
+    *monthly_months*, the quarterly monthlies (Mar / Jun / Sep / Dec) to *quarterly_months*, then one a year (the
+    nearest to mid-December) to *max_years*. Daily expiries (Monday to Thursday next to a Friday) are not taken.
+
+    With the monthly on the first Friday: the monthly, the next two Fridays, the next monthly; on the second: the
+    first Friday, the monthly, the third Friday; later: the first two Fridays and the monthly."""
     horizon = today + timedelta(days=int(round(max_years * 365.25)))
     listed = sorted(e for e in set(expiries) if today < e <= horizon)
-    out = set(listed[:weekly])
+    weeks = _weekly_expiries(listed)
+    out = set([e for e in weeks if not _monthly(e)][:weekly])
     monthly_end, quarterly_end = _add_months(today, monthly_months), _add_months(today, quarterly_months)
-    out |= {e for e in listed if _monthly(e) and e <= monthly_end}
-    out |= {e for e in listed if _monthly(e) and e.month in (3, 6, 9, 12) and e <= quarterly_end}
+    out |= {e for e in weeks if _monthly(e) and e <= monthly_end}
+    out |= {e for e in weeks if _monthly(e) and e.month in (3, 6, 9, 12) and e <= quarterly_end}
     for year in sorted({e.year for e in listed if e > quarterly_end}):
         later = [e for e in listed if e.year == year and e > quarterly_end]
         out.add(min(later, key=lambda e: abs((e - date(year, 12, 15)).days)))

@@ -123,7 +123,7 @@ class TestChain(unittest.TestCase):
         ticker_calls = [c[2] for c in src.bulk_calls[1:]]
         self.assertTrue(all(c["CHAIN_EXP_MATCH_OVRD"] == "Exact" and c["CHAIN_EXCH_OVRD"] == "IM"
                             and c["CHAIN_ADJ_CONTRACT_OVRD"] == "N" for c in ticker_calls))
-        self.assertEqual(set(chain["root"]), {"AAA", "2AAA"})                    # 4AAA's expiry is not selected
+        self.assertEqual(set(chain["root"]), {"AAA", "2AAA", "4AAA"})            # both weekly roots selected
         self.assertEqual(set(chain["exch"]), {"IM"})
         self.assertTrue(chain["strike"].between(0.4 * 25.4, 2.0 * 25.4).all())
         self.assertEqual(set(chain["exercise"]), {"American"})
@@ -157,15 +157,40 @@ class TestSelection(unittest.TestCase):
         self.chain = self.chain[self.chain["root"] == "AAA"]
 
     def test_expiries(self):
-        """The first 2 expiries, monthlies to 3 months, quarterlies to 18 months, then one a year (the nearest to
-        December) to 6.2 years."""
+        """The first 2 weekly Fridays that are not a monthly (the monthly of November is the second Friday: the first
+        Friday, the monthly, the third Friday), monthlies to 3 months, quarterlies to 18 months, then one a year (the
+        nearest to December) to 6.2 years."""
         expiries = parse_chain(chain_tickers())["expiry"]
         out = select_expiries(expiries, TODAY, 2, 3, 18, 6.2)
-        self.assertEqual(out, [date(2026, 11, 13), date(2026, 11, 20),                       # weeklies
+        self.assertEqual(out, [date(2026, 11, 13), date(2026, 11, 20), date(2026, 11, 27),   # weeklies, monthly
                                date(2026, 12, 18), date(2027, 1, 15),                         # monthlies
                                date(2027, 3, 19), date(2027, 6, 18), date(2027, 9, 17),       # quarterlies
                                date(2027, 12, 17), date(2028, 3, 17),
                                date(2028, 12, 15), date(2030, 12, 20), date(2032, 6, 18)])    # one a year
+
+    def test_weekly_expiries(self):
+        """One expiry per week (dailies out, the Thursday only when the Friday is a holiday); the monthly on the
+        first, second, third or fourth Friday; the current week's Friday kept however close."""
+        fridays = [date(2026, 11, 27) + timedelta(weeks=k) for k in range(10)]
+        dailies = [date(2026, 11, 30), date(2026, 12, 2), date(2026, 12, 17)]      # Mon, Wed, Thu before 12/18
+        listed = fridays + dailies
+
+        def near(today):
+            return [e for e in select_expiries(listed, today, 2, 2, 2, 1) if e <= today + timedelta(days=35)]
+
+        # Thursday 26/11: Fridays 27/11, 4/12, 11/12 and the monthly 18/12 (fourth Friday); the 1-day Friday kept
+        self.assertEqual(near(date(2026, 11, 26)), [date(2026, 11, 27), date(2026, 12, 4), date(2026, 12, 18)])
+        # monthly on the third Friday
+        self.assertEqual(near(date(2026, 12, 3)), [date(2026, 12, 4), date(2026, 12, 11), date(2026, 12, 18)])
+        # monthly on the second Friday: first Friday, monthly, the Friday after it
+        self.assertEqual(near(date(2026, 12, 10)), [date(2026, 12, 11), date(2026, 12, 18), date(2026, 12, 25)])
+        # week of the monthly: the monthly, the next two Fridays, the next monthly
+        self.assertEqual(near(date(2026, 12, 14)), [date(2026, 12, 18), date(2026, 12, 25), date(2027, 1, 1),
+                                                    date(2027, 1, 15)])
+        # Friday a holiday: the Thursday is that week's expiry (and the monthly when it is the third one)
+        holiday = [date(2027, 6, 4), date(2027, 6, 11), date(2027, 6, 17), date(2027, 6, 25), date(2027, 6, 24)]
+        self.assertEqual(select_expiries(holiday, date(2027, 6, 1), 2, 1, 1, 1),
+                         [date(2027, 6, 4), date(2027, 6, 11), date(2027, 6, 17)])
 
     def test_forward_estimate(self):
         divs = pd.DataFrame({"ex_date": ["2027-05-18", "2028-05-16"], "amount": [1.0, 1.1]})

@@ -4,20 +4,25 @@ Open and future developments, in order of priority. Completed work: `DEVELOPMENT
 
 ## Order of work
 
-1. **Market data: equity vols and dividends** (now). Index dividends from dividend futures, SPX dividends, the
-   first download with the wider strike range, SPX implied spot, single-stock dividends and repo, the rest of the
-   vol surface.
-2. **Autocallable pricing** (Beta 1: local vol autocallables on the real snapshots). Terms as traded, worst-of,
-   quanto, live trades, validation.
-3. **After the beta: equity.** Guided review of the pricers and models, barriers, forward start / cliquets,
-   variance swaps, total return swaps, multi-asset stochastic vol.
-4. **tqstudio portfolio engine.** Model instances, Heston `eps(t)`, SLV table refresh, multi-asset process, the
-   batch pipeline, persistence, trades and portfolios.
-5. **Cross-asset simulation.**
-6. **Future development.** Interest-rate market data, sensitivities, equity model issues, rates models.
-7. **Bridge with Murex.**
+Beta 1 (local vol autocallables on the real snapshots: single underlying and worst-of, quanto, new and live trades,
+autocallable swap) concluded on 2026-12-01 (`DEVELOPMENT_LOG.md`).
 
-## 1. Market data: equity vols and dividends (now)
+1. **Equity** (now). First the review of the vol surface construction and the implied repo with documents and
+   notebooks, then the dividends (dividend futures, SPX implied dividends, single stocks), then the guided review of
+   the pricers and models and the new products (barriers, forward start / cliquets, variance swaps, total return
+   swaps, multi-asset stochastic vol).
+2. **Autocallables and market data.** Validation of local vol and the autocallable (stable greeks), terms as
+   traded, quanto and live trades left; the rest of the equity vol surface and of the option data.
+3. **tqstudio portfolio engine.** Model instances, Heston `eps(t)`, SLV table refresh, multi-asset process, the
+   batch pipeline, persistence, trades and portfolios.
+4. **Cross-asset simulation.**
+5. **Future development.** Interest-rate market data, sensitivities, equity model issues, rates models.
+6. **Bridge with Murex.**
+
+## 1. Equity (now)
+
+Beta 1 (local vol autocallables on the real snapshots) is concluded (`DEVELOPMENT_LOG.md`). First the review of the
+market data the equity products stand on (vol surfaces, implied repo, dividends), then the pricers and models.
 
 Done (`DEVELOPMENT_LOG.md`, section 5): `marketdata/mdbuild` (Bloomberg universe edited from the app, price history,
 snapshots with spots, dividends, listed options, FX, fixings, bootstrapped curves, correlations of weekly returns),
@@ -25,86 +30,29 @@ equity vol surfaces from the listed options (lognormal mixture per expiry with a
 straight wings beyond the quotes, calendar step, settlement prices only without a bid / ask market, guided expiries
 with a wing free of quotes), repo curves, index dividends implied with the repo held.
 
-1. [ ] **Index dividends from dividend futures.** The Bloomberg projections (`BDVD_PROJ_DIV_INDX_PTS`) cover about
+1. [ ] **Review of the equity vol surface construction and the implied repo** (first step), with the study material.
+   Walk through the code and its tests (`calibration/equityvol.py`, `tests/test_equity_vol.py`), fix what the review
+   finds, and write the documents and notebooks (`study/`, rules in `study/CLAUDE.md`): implied vols from the listed
+   options (European / American, bid / ask, settlement prices, quote times), implied forwards and the repo curve
+   (put-call parity, de-Americanization), the lognormal mixture per expiry (vol floor, no point mass, the fit),
+   straight wings beyond the quotes with the density margin, guided narrow and short expiries (under 7 days: 90%-110%
+   only), the grid 30%-200% and the interpolation in time (calendar step), implied spot of the indices; the matching
+   sections of *Models and Pricing* (`market_handles.tex`) and *Architecture*, `\Theory` / `\Practice` Q/A in
+   `chapters/equity.tex`, the notebooks (`equity_vol_calibration.ipynb` updated, one on the implied repo).
+2. [ ] **Index dividends from dividend futures.** The Bloomberg projections (`BDVD_PROJ_DIV_INDX_PTS`) cover about
    3 years and the listed options with a bid / ask market about 2 (SX5E on 2026-11-13: quoted to Dec-2028); beyond,
    the dividends are projected at a constant yield with the repo held (SX5E 3.10%, about 202-210 points a year, where
    the settlement prices of the 2029-2032 options gave 155-168). Eurex dividend futures (SX5E, yearly to about 10
    years) give the market dividends of each year: download them, use them for the years they quote (repo implied
    from the options with those dividends), the constant yield only beyond.
-2. [ ] **SPX implied dividends.** On 2026-11-13 the dividends implied by the listed forwards fell to about 55 points
+3. [ ] **SPX implied dividends.** On 2026-11-13 the dividends implied by the listed forwards fell to about 55 points
    in 2031 (a financing spread growing with the maturity left in the dividends?). Check again with the settlement
    prices dropped (forwards from the quoted expiries only, constant yield beyond) and against the dividend futures.
-3. [ ] **First download with the wider range** (targets 30%-200% of the forward, chains 25%-250% of the spot, chain
-   cache version 4): how many quotes reach the wings, the wings and long expiries before / after, the Fit view.
-4. [ ] **SPX implied spot.** The anchor expiry has zero repo by construction; a futures-based spot (ES) or a repo
-   level from another source would fix the level of the curve.
-5. [ ] **Single stocks: dividends and long repo.** The Bloomberg projections are used as downloaded and the repo
+4. [ ] **Single stocks: dividends and long repo.** The Bloomberg projections are used as downloaded and the repo
    absorbs the rest of the carry: check that the implied repo of the long quoted expiries is plausible (ENI and ISP
    to 2029, AAPL and MSFT to Jan-2029) and what a projection error does to it.
-6. [ ] **Vol surface, the rest.**
-   - Interpolation between the nodes: bilinear in strike, it cuts the curvature of the short index expiries (SPX
-     79.5% of the two-sided quotes within bid / ask on the surface against 96% on the smile, 2026-11-13; the gap is
-     near the money, on expiries under a month): total variance along the log-moneyness (natural cubic, as the local
-     vol), or more nodes between 90% and 110%.
-   - Calendar arbitrage left: ISP between the 7- and 14-day expiries at 30%-60% of the forward (up to 0.16 of total
-     variance, the far wing of a guided 7-day smile), AAPL at 175%-200% between 2 and 4 months (0.02-0.03); far
-     from anything priced. Bloomberg damps the default intensity below the quotes on short expiries (its
-     14.1.1-14.1.2), not done.
-7. [ ] **Option quotes of different times against one spot.** Each underlying has one quote date (the most frequent bid update date) and one reference spot (read in the same request as the options, or the close of the quote date): every option is converted to a vol against it, whatever the time of its own quote. Bid / ask of an earlier session within `stale_days` (3) enter the fit with full weight; older ones are dropped (settlement prices are used only without a bid / ask market); within the session an option whose bid has not moved for hours counts as live. Error: a stale price read on today's spot and the expiry's implied forward is off by about delta x spot move / vega in vol (small in the wings, up to a few vol points near the money on a 1-2% day); an expiry stale as a whole keeps consistent vols in moneyness (its parity forward is stale too) and puts the gap into the repo curve. On 2026-11-13 it is minor: the only earlier-session quotes in the fit are settlements (ISP 17, SX5E 1, spot moves of -0.5% / -0.3%), and the smile reprices the two-sided quotes within bid / ask (Fit view: SX5E, ENI 100%). Done: the time of the last bid update kept in `eq_option_quotes.csv` (`last_update_time`, from the next download) and shown in the Fit view (Quote Time). To decide on the measured ages: drop or down-weight the quotes older than a threshold when the expiry has fresher ones; a spot per quote (close of its session, strike rescaled in moneyness) only if earlier-session two-sided quotes become frequent; intraday spots per quote time (Bloomberg intraday bars) judged overkill.
-8. [ ] Equity vols: a reference (OTC) surface for the long end and the wings when the internal service has one (the
-   Bloomberg methodology blends it in; now the Heston-like ATM level); Kalman smoothing of the implied forwards
-   across snapshots if intraday snapshots come (one a day now); calendar-arbitrage check of the stored grid
-   (bilinear in vol between the tenors).
-9. [ ] `BlackScholesPricer` / `bjerksund_stensland_calc`: NaN below about 1.5% vol and with a tiny positive carry
-   (overflow), negative put prices at very low vols (immediate-exercise branch of the put symmetry). The option
-   calibration avoids these regions (vols 2%-300%, zero-carry calls priced European); fix the pricer.
 
-## 2. Autocallable pricing (Beta 1)
-
-Goal: autocallables priced under local vol on the real snapshots, single underlying and worst-of, in their own or
-another currency, new and live trades, with stable AAD greeks.
-
-1. [ ] **Autocallable terms as traded.** Step-down autocall done (DEVELOPMENT_LOG). Left: fixed coupons (standard
-   and memory done); final redemption variants (put without barrier, capital protection level), postponed: the
-   standard payoff (put knocked in at expiry, participation) for now. And `GeometricBrownianMotion.from_equity` on multi-date
-   products: it is the Black-Scholes model of one expiry (vol at `(K, T)`, spot escrowed of all the dividends up to
-   `T`), so the path is the escrowed spot at the intermediate dates and `AutocallableMCPricer(model=GBM)` and
-   discretely monitored barriers are wrong there (digital strip: first annual coupon 1.11% vs 2.62% Black-Scholes).
-   GBM kept as an option for debugging, not the default (Tradepad "GBM (debug)"); later a GBM on the market
-   forward (`S = F(t) X`) with a term-structure vol.
-2. [ ] **Basket options** on the multi-asset Monte Carlo (worst-of done: DEVELOPMENT_LOG). Stochastic vol per asset:
-   section 3.
-3. [ ] **Quanto: what is left.** Done (DEVELOPMENT_LOG): `payment_ccy` on the products, quanto drift and payment
-   curve for Black-Scholes (vanilla, digital, barrier), GBM and local vol (vanilla and autocallable Monte Carlo),
-   historical FX vols in the snapshot, AAD greeks to the FX vols and the correlation, composite, price currency,
-   Tradepad. Left:
-   - FX implied vols from Bloomberg when the terminal is open (ATM / risk reversal by tenor, or BVOL, within the
-     licence), instead of the historical ones; the correlation stays historical.
-   - Quanto drift and composite in Heston, displaced diffusion and SLV (they raise now); composite barrier options.
-   - Cross pairs (neither the pair nor its inverse stored: e.g. a GBP-paid product on a CHF underlying).
-4. [ ] **Live trades: what is left.** Autocallables done (DEVELOPMENT_LOG: market fixings, trade state, Tradepad).
-   Left: discretely monitored barrier options with past observations (knocked in / out already); composite products
-   with past fixings (the FX fixings); the trade's confirmation as the source of the fixings when the contract fixes
-   on something else than the close (average, auction price): today `fixings` on the trade.
-5. [ ] **Validation of local vol and the autocallable.** The `local_vol` and `autocallable` steps of the guided review
-   (the full plan: section 3). Local vol Monte Carlo noise is large in the wings and at long maturities (OTM call
-   at 170%, 3Y: +-1 vol point with 100k paths): no variance reduction yet. For the beta: antithetic variates and a
-   control variate on the forward if the greeks of a 5Y autocallable are not stable at 20k-50k paths.
-   Also: autocallable prices and vegas on the new surfaces
-   (grid 30%-200%) against the old ones, on SX5E and a single stock; local vol arbitrage warnings on the wider grid
-   (SX5E, 1.7% of the local vol grid on 2026-11-19); a new calibration set on the recalibrated snapshot.
-   Vega per expiry in the first year is Monte Carlo noise on high-vol underlyings: the default Tradepad product
-   (autocall 99999%, quarterly 2% coupons at 80%, put 80%, 3Y, local vol, 50k paths) on 2026-11-26 has similar
-   total vega on IGV and SOXX (1.11 / 1.31) and 3Y bucket (0.66 / 0.64), but SOXX's rows up to 1Y flip sign with the
-   seed (0.14Y +1.53 / -0.25, 0.23Y -2.07 / +0.04, 0.81Y +1.88 / -0.71; IGV the same, 4-5x smaller): ATM vol 79%-46%
-   puts the quarterly coupon digitals near the money (80% barrier 0.7 std at 3M vs 1.3 on IGV), their smoothed
-   pathwise vega rests on few paths, and the local vol spreads it with alternating signs over close expiries
-   (0.23 / 0.31, 0.02 / 0.06). To check: buckets against paths (200k, two seeds); then more paths for the risk,
-   wider short buckets (<= 1Y), or a wider barrier smoothing for the greeks only.
-
-## 3. After the beta: equity
-
-Equity (in order):
+Then (in order):
 
 - [ ] **Guided review of the equity pricers and models, together, step by step** (before the new products): for each
       piece, walk through the code and its tests, fix what the review finds, and write the study material
@@ -112,7 +60,7 @@ Equity (in order):
       in `study/docs/chapters/equity.tex`, 1-3 exercises, and the matching sections of the *Models and Pricing*
       (functional) and *Architecture* (technical) documents (`study/docs/models/`, `study/docs/architecture/`).
       Done (`DEVELOPMENT_LOG.md`): market handles, dividends, equity underlying, `black_scholes`, `monte_carlo_gbm`
-      (and the digital / vanilla notebooks). Left, in order: `local_vol` (Gatheral, SSVI, forward mode: in section 2), `displaced_diffusion` (slice fit, skew averaging, implicit-function greeks, skew limit),
+      (and the digital / vanilla notebooks). Left, in order: `local_vol` (Gatheral, SSVI, forward mode), `displaced_diffusion` (slice fit, skew averaging, implicit-function greeks, skew limit),
       `heston` (characteristic function, COS, calibration, QE-M), `heston_slv` (leverage, particle method,
       risk convention), `autocallable` (payoff, barrier smoothing, model comparison).
 - [ ] **Barrier options, rest** (`BarrierOption` done, see `DEVELOPMENT_LOG.md`): rebates; Brownian-bridge vol from
@@ -129,13 +77,81 @@ Equity (in order):
       (equity leg from the market forwards / dividends / repo, funding leg as a floating leg on the curves). Tests:
       at-inception fair spread = repo vs funding basis, MtM after a fixing, deltas to spot / dividends / repo /
       pillars vs bumps.
-- [ ] **Multi-asset with stochastic vol** (after the local vol worst-of, section 2): the `2n x 2n` correlation of spots and variances has to be completed
+- [ ] **Multi-asset with stochastic vol** (after the local vol worst-of, done): the `2n x 2n` correlation of spots and variances has to be completed
       from the asset-asset block and the per-asset spot-vol `rho_i` (Kahl-Günther: `<W_i, Z_j> = rho_ij rho_j`,
       `<Z_i, Z_j> = rho_ij rho_i rho_j`, positive semi-definite by construction but low variance-variance correlation;
       "perfect" completion `<Z_i, Z_j> = 1`, not always PSD; modified perfect with negative eigenvalues floored and
       renormalised). Reference: the IMI internal report `resources/HestonModel.pdf`, sec. 1.3.
 
-## 4. tqstudio portfolio engine (the app runs; the portfolio engine is not started)
+## 2. Autocallables and market data
+
+Goal: stable AAD greeks of the autocallables and the rest of the market data.
+
+Autocallables:
+
+1. [ ] **Autocallable terms as traded.** Step-down autocall done (DEVELOPMENT_LOG). Left: fixed coupons (standard
+   and memory done); final redemption variants (put without barrier, capital protection level), postponed: the
+   standard payoff (put knocked in at expiry, participation) for now. And `GeometricBrownianMotion.from_equity` on multi-date
+   products: it is the Black-Scholes model of one expiry (vol at `(K, T)`, spot escrowed of all the dividends up to
+   `T`), so the path is the escrowed spot at the intermediate dates and `AutocallableMCPricer(model=GBM)` and
+   discretely monitored barriers are wrong there (digital strip: first annual coupon 1.11% vs 2.62% Black-Scholes).
+   GBM kept as an option for debugging, not the default (Tradepad "GBM (debug)"); later a GBM on the market
+   forward (`S = F(t) X`) with a term-structure vol.
+2. [ ] **Basket options** on the multi-asset Monte Carlo (worst-of done: DEVELOPMENT_LOG). Stochastic vol per asset:
+   section 1.
+3. [ ] **Quanto: what is left.** Done (DEVELOPMENT_LOG): `payment_ccy` on the products, quanto drift and payment
+   curve for Black-Scholes (vanilla, digital, barrier), GBM and local vol (vanilla and autocallable Monte Carlo),
+   historical FX vols in the snapshot, AAD greeks to the FX vols and the correlation, composite, price currency,
+   Tradepad. Left:
+   - FX implied vols from Bloomberg when the terminal is open (ATM / risk reversal by tenor, or BVOL, within the
+     licence), instead of the historical ones; the correlation stays historical.
+   - Quanto drift and composite in Heston, displaced diffusion and SLV (they raise now); composite barrier options.
+   - Cross pairs (neither the pair nor its inverse stored: e.g. a GBP-paid product on a CHF underlying).
+4. [ ] **Live trades: what is left.** Autocallables done (DEVELOPMENT_LOG: market fixings, trade state, Tradepad).
+   Left: discretely monitored barrier options with past observations (knocked in / out already); composite products
+   with past fixings (the FX fixings); the trade's confirmation as the source of the fixings when the contract fixes
+   on something else than the close (average, auction price): today `fixings` on the trade.
+5. [ ] **Validation of local vol and the autocallable.** The `local_vol` and `autocallable` steps of the guided review
+   (the full plan: section 1). Local vol Monte Carlo noise is large in the wings and at long maturities (OTM call
+   at 170%, 3Y: +-1 vol point with 100k paths): no variance reduction yet. For the beta: antithetic variates and a
+   control variate on the forward if the greeks of a 5Y autocallable are not stable at 20k-50k paths.
+   Also: autocallable prices and vegas on the new surfaces
+   (grid 30%-200%) against the old ones, on SX5E and a single stock; local vol arbitrage warnings on the wider grid
+   (SX5E, 1.7% of the local vol grid on 2026-11-19); a new calibration set on the recalibrated snapshot.
+   Vega per expiry in the first year is Monte Carlo noise on high-vol underlyings: the default Tradepad product
+   (autocall 99999%, quarterly 2% coupons at 80%, put 80%, 3Y, local vol, 50k paths) on 2026-11-26 has similar
+   total vega on IGV and SOXX (1.11 / 1.31) and 3Y bucket (0.66 / 0.64), but SOXX's rows up to 1Y flip sign with the
+   seed (0.14Y +1.53 / -0.25, 0.23Y -2.07 / +0.04, 0.81Y +1.88 / -0.71; IGV the same, 4-5x smaller): ATM vol 79%-46%
+   puts the quarterly coupon digitals near the money (80% barrier 0.7 std at 3M vs 1.3 on IGV), their smoothed
+   pathwise vega rests on few paths, and the local vol spreads it with alternating signs over close expiries
+   (0.23 / 0.31, 0.02 / 0.06). To check: buckets against paths (200k, two seeds); then more paths for the risk,
+   wider short buckets (<= 1Y), or a wider barrier smoothing for the greeks only.
+
+Market data (equity vols):
+
+6. [ ] **First download with the wider range** (targets 30%-200% of the forward, chains 25%-250% of the spot, chain
+   cache version 4): how many quotes reach the wings, the wings and long expiries before / after, the Fit view.
+7. [ ] **SPX implied spot.** The anchor expiry has zero repo by construction; a futures-based spot (ES) or a repo
+   level from another source would fix the level of the curve.
+8. [ ] **Vol surface, the rest.**
+   - Interpolation between the nodes: bilinear in strike, it cuts the curvature of the short index expiries (SPX
+     79.5% of the two-sided quotes within bid / ask on the surface against 96% on the smile, 2026-11-13; the gap is
+     near the money, on expiries under a month): total variance along the log-moneyness (natural cubic, as the local
+     vol), or more nodes between 90% and 110%.
+   - Calendar arbitrage left: ISP between the 7- and 14-day expiries at 30%-60% of the forward (up to 0.16 of total
+     variance, the far wing of a guided 7-day smile), AAPL at 175%-200% between 2 and 4 months (0.02-0.03); far
+     from anything priced. Bloomberg damps the default intensity below the quotes on short expiries (its
+     14.1.1-14.1.2), not done.
+9. [ ] **Option quotes of different times against one spot.** Each underlying has one quote date (the most frequent bid update date) and one reference spot (read in the same request as the options, or the close of the quote date): every option is converted to a vol against it, whatever the time of its own quote. Bid / ask of an earlier session within `stale_days` (3) enter the fit with full weight; older ones are dropped (settlement prices are used only without a bid / ask market); within the session an option whose bid has not moved for hours counts as live. Error: a stale price read on today's spot and the expiry's implied forward is off by about delta x spot move / vega in vol (small in the wings, up to a few vol points near the money on a 1-2% day); an expiry stale as a whole keeps consistent vols in moneyness (its parity forward is stale too) and puts the gap into the repo curve. On 2026-11-13 it is minor: the only earlier-session quotes in the fit are settlements (ISP 17, SX5E 1, spot moves of -0.5% / -0.3%), and the smile reprices the two-sided quotes within bid / ask (Fit view: SX5E, ENI 100%). Done: the time of the last bid update kept in `eq_option_quotes.csv` (`last_update_time`, from the next download) and shown in the Fit view (Quote Time). To decide on the measured ages: drop or down-weight the quotes older than a threshold when the expiry has fresher ones; a spot per quote (close of its session, strike rescaled in moneyness) only if earlier-session two-sided quotes become frequent; intraday spots per quote time (Bloomberg intraday bars) judged overkill.
+10. [ ] Equity vols: a reference (OTC) surface for the long end and the wings when the internal service has one (the
+   Bloomberg methodology blends it in; now the Heston-like ATM level); Kalman smoothing of the implied forwards
+   across snapshots if intraday snapshots come (one a day now); calendar-arbitrage check of the stored grid
+   (bilinear in vol between the tenors).
+11. [ ] `BlackScholesPricer` / `bjerksund_stensland_calc`: NaN below about 1.5% vol and with a tiny positive carry
+   (overflow), negative put prices at very low vols (immediate-exercise branch of the put symmetry). The option
+   calibration avoids these regions (vols 2%-300%, zero-carry calls priced European); fix the pricer.
+
+## 3. tqstudio portfolio engine (the app runs; the portfolio engine is not started)
 
 Goal: reprice multi-asset products and whole portfolios on a joint simulation of the risk factors, with greeks, in a
 tractable way. Design agreed in the review of the equity models (Heston, SLV, the IMI Heston report
@@ -224,7 +240,7 @@ calibration sets with their recalibration rules. Left: the batch itself (steps 4
 -> 5-6 minimal `tqstudio` on two underlyings -> 3 (SLV with stored `E`, after the short-dated SLV error is
 understood) -> local correlation.
 
-## 5. Cross-asset (not started)
+## 4. Cross-asset (not started)
 
 - [ ] **Cross-asset simulation model**: equities, rates and FX simulated jointly under one measure (the domestic
       risk-neutral one of a base currency), the generalisation of the equity "Multi-asset process" of the tqstudio
@@ -241,7 +257,7 @@ understood) -> local correlation.
       - Uses: quanto and composite products in Monte Carlo, hybrids (equity / rates), portfolio exposures (EE, PFE) on
         mixed portfolios (the swap exposure generator extended), the tqstudio portfolio pipeline.
 
-## 6. Future development (not prioritised)
+## 5. Future development (not prioritised)
 
 Equity market data:
 
@@ -319,7 +335,7 @@ Interest rates:
 - [ ] Swaptions: physical settlement only (EUR market swaptions are cash-settled with the IRR annuity); no Bermudans.
       Cap quotes are not part of the snapshot (only caplet vols); a market data file for them if needed.
 
-## 7. Bridge with Murex (to be defined, not started)
+## 6. Bridge with Murex (to be defined, not started)
 
 Link tQuant to Murex to check the front-office system day by day and reprice its portfolios independently. Data
 flow Murex -> tQuant only (extracts, datamart reports); tQuant never writes into Murex. Documented as a placeholder in

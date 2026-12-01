@@ -113,9 +113,13 @@ forward of the expiry, then its smile, then the surface across the expiries.
 per expiry, out of the chain of the options listed with strikes between $25\%$ and $250\%$ of the spot (when an expiry
 is listed both in the standard series and in a weekly one, the standard one).
 
-\emph{Expiries:} the first two listed (weeklies included), the monthlies (third Friday) up to three months, the
-quarterly monthlies (March, June, September, December) up to 18 months, then one a year (the nearest to mid-December)
-up to about six years.
+\emph{Expiries:} one per week at the short end, the Friday (the Thursday when the Friday is a holiday; the daily
+expiries, Monday to Thursday, are not taken): the first two weekly expiries that are not a monthly, the current week's
+Friday included however close (the expiries under seven days use only the quotes near the money, below). With the
+monthly on the first Friday this gives the monthly, the next two Fridays and the next monthly; on the second, the first
+Friday, the monthly and the third Friday; later, the first two Fridays and the monthly. Then the monthlies (third
+Friday) up to three months, the quarterly monthlies (March, June, September, December) up to 18 months, then one a
+year (the nearest to mid-December) up to about six years.
 
 \emph{Strikes.} They are chosen around an estimate of the forward,
 $\hat F = (S_0 - D)\,e^{rT}$, with $D$ the sum of the forecast dividends with ex-date up to $T$ (not discounted) and
@@ -140,7 +144,8 @@ implied by the options themselves (below). Moneyness here is $K/\hat F$.
 For each option the bid, the ask, the last price and the time of the last bid update are read; the spot is read in
 the same request, so that spot and options are of the same moment.
 
-\emph{Keeping or discarding a quote}, in two stages. At the download:
+\emph{Keeping or discarding a quote}, in two stages: when the data are downloaded (what is stored in the snapshot)
+and when the surface is built from them (what enters the fit). At the download:
 \begin{enumerate}[nosep]
   \item the \emph{quote date} is the most frequent date of the last bid update among the options with a bid and an
         ask; if it is not today (market not open yet), the spot is the close of that day;
@@ -148,17 +153,25 @@ the same request, so that spot and options are of the same moment.
         \emph{stale} and removed: a price that has not moved for days is not a market;
   \item an option is kept if it still has both a bid and an ask, or a positive last price; otherwise it is dropped.
 \end{enumerate}
-At the calibration each option kept is one of:
+When the surface is built, each option stored by the download falls in one of three classes, which decide whether
+it enters the fit of its expiry (forward, repo and smile) and with which price and weight:
 \begin{itemize}[nosep]
   \item \emph{two-sided}: bid $> 0$ and bid $\le$ ask $\le 3\times$ bid; used at its mid $(\text{bid} + \text{ask})/2$,
         with weight 1;
   \item \emph{settlement}: neither a bid nor an ask (removed as stale, or never quoted) and a positive last price,
         an exchange mark rather than a market, possibly stale against the spot of the quotes. As in Bloomberg's
-        construction, settlement prices are used only for an underlying without a bid / ask market (then at the last
-        price, bid = ask = last, with weight $0.25$): an expiry has a good market with at least three two-sided quotes
-        and $10\%$ of its quotes, and with at least three such expiries (or $10\%$ of them) the settlement prices are
-        dropped. Forwards, repo, smiles and the index dividends then come from the quoted expiries only; beyond the
-        last one the repo is flat and the index dividends are projected (below);
+        construction, they are used only when the underlying has no real bid / ask market, decided in two steps:
+        \begin{enumerate}[nosep]
+          \item an expiry is \emph{quoted} when at least three of its options, and at least $10\%$ of them, are
+                two-sided;
+          \item the underlying has a bid / ask market when at least three of its expiries are quoted, or at least
+                $10\%$ of them.
+        \end{enumerate}
+        With a bid / ask market (the usual case) all the settlement prices are dropped: forwards, repo, smiles and
+        the index dividends come from the quoted expiries only, and an expiry with settlement prices only does not
+        enter the surface (beyond the last quoted expiry the repo is held flat and the index dividends are
+        projected, below). Without one, the settlement prices are what there is: each enters at its last price
+        (bid = ask = last) with weight $0.25$;
   \item \emph{discarded}: a one-sided quote (bid or ask only), a zero bid, a crossed quote (ask $<$ bid), or a quote
         too wide (ask $> 3\times$ bid: the mid is uncertain by more than half of itself). A quote with a bid or an ask
         is never replaced by its last price.
@@ -241,69 +254,109 @@ the price $S_T$ at the expiry: it gives the price of every option of the expiry,
 smile). A distribution, unlike a curve drawn through the vols, cannot imply negative probabilities, i.e. strike
 arbitrage. The distribution is a mixture of lognormals \citep{brigo2002} with a mass at zero.
 
-\emph{The model: scenarios.} $S_T$ is drawn in two stages: first a scenario, $l = 1, \dots, 4$ with probability
-$p_l$, or default with probability $Q$; then, inside scenario $l$, the price is lognormal around the scenario's own
-forward $F_l$ with the scenario's own vol $\sigma_l$ (the Black--Scholes world with forward $F_l$ and vol
-$\sigma_l$), and in default $S_T = 0$:
+\emph{The problem.} For one expiry we know the forward $F$ and the market prices of twenty to thirty options, each
+at its strike. We want a formula that gives the price of the option at any strike (hence its implied vol), and that
+gives back the market prices at the quoted strikes: this formula is the smile of the expiry.
+
+\emph{The price depends on the distribution.} The (undiscounted) price of an option is the average of its payoff at
+the expiry, over all the values $S_T$ can take, weighted with their probabilities: once the distribution of $S_T$ is
+chosen, the price of every option is fixed. Black--Scholes takes one lognormal with one vol: every strike has the
+same implied vol, the smile is flat. The market has a different vol at each strike, so one lognormal is not enough.
+
+\emph{The distribution used: four lognormals and a mass at zero.} $S_T$ is drawn in two steps: first one of four
+lognormals, lognormal $l$ ($l = 1, \dots, 4$) with probability $p_l$, or the value zero with probability $Q$; then
+$S_T$ is drawn from the chosen lognormal. Lognormal $l$ has two parameters:
+\begin{itemize}[nosep]
+  \item its \emph{mean} $F_l = \xi_l F$: the average of $S_T$ when $S_T$ is drawn from lognormal $l$, written as the
+        fraction $\xi_l$ of the market forward ($\xi_l = 0.9$: a lognormal with mean at $90\%$ of the forward). It is
+        the mean, not the median (the median of a lognormal is lower, $F_l e^{-\sigma_l^2 T/2}$);
+  \item its \emph{vol} $\sigma_l$ (yearly, as a Black vol): how wide it is.
+\end{itemize}
+In formula,
 \[
   S_T = \begin{cases}
     0 & \text{with probability } Q,\\
-    F_l\,e^{\sigma_l\sqrt T Z - \sigma_l^2 T/2} & \text{with probability } p_l\ (l = 1,\dots,4),
+    \xi_l F\,e^{\sigma_l\sqrt T Z - \sigma_l^2 T/2} & \text{with probability } p_l\ (l = 1,\dots,4),
   \end{cases}
   \qquad Z \sim N(0,1).
 \]
-The parameters of an expiry are the probabilities $p_l$, the scenario forwards $F_l = \E[S_T \mid l]$, the scenario
-vols $\sigma_l$ (yearly, as Black vols) and the default probability $Q$, with two constraints: $Q + \sum_l p_l = 1$
-(the probabilities add up to one) and $\sum_l p_l F_l = F$ (the average of $S_T$ over the scenarios is the market
-forward; default adds nothing). In relative terms, $\xi_l = F_l/F$ (so $\sum_l p_l\,\xi_l = 1$): the form in which
-the smile of an expiry is stored and read at another forward (the surface reads it at the forward moneyness $K/F$,
-below).
+The parameters of an expiry are thirteen numbers: the probabilities $p_1, \dots, p_4$, the means $\xi_1 F, \dots,
+\xi_4 F$, the vols $\sigma_1, \dots, \sigma_4$ and the probability $Q$ of the value zero. They are \emph{not} market
+data: they are the unknowns the fit finds (below). They keep two conditions: $Q + \sum_l p_l = 1$ (the probabilities
+add up to one) and $\sum_l p_l\,\xi_l = 1$, i.e.\ $\sum_l p_l F_l = F$ (the mean of the whole distribution is the
+market forward; the value zero adds nothing to it). The smile of an expiry is stored in the relative form
+$(p_l, \xi_l, \sigma_l, Q)$ and read at another forward through the forward moneyness $K/F$ (below).
 
-\emph{The price of an option.} The (undiscounted) price is the expected payoff; over the scenarios, the average of
-the expected payoff in each one, weighted by the probabilities. In scenario $l$ the expected payoff is a Black price
-with forward $F_l$ and vol $\sigma_l$; in default a put pays the whole strike and a call nothing. So each option is
-priced in each scenario as if it were the only one, and the prices are averaged with the probabilities: with
-$\mathrm{Black}(F, K, \sigma, T)$ the undiscounted Black call price,
+\emph{The price of an option in the model.} The option is priced with each of the four lognormals, then the four
+prices are averaged with the probabilities $p_l$:
+\begin{enumerate}[nosep]
+  \item \emph{price with lognormal $l$}: the price the option would have if $S_T$ followed lognormal $l$ only, a
+        lognormal with mean $\xi_l F$ and vol $\sigma_l$. It is the Black formula with the mean $\xi_l F$ in place of
+        the forward and the vol $\sigma_l$:
+        \[
+          \text{price with lognormal } l = \mathrm{Black}(\xi_l F, K, \sigma_l, T), \qquad l = 1, \dots, 4
+        \]
+        ($\mathrm{Black}(F, K, \sigma, T)$ the undiscounted Black price of the call, $\mathrm{Black}_{\mathrm{put}}$
+        of the put). Each of the four is a building block, none is the model price;
+  \item \emph{price with the value zero}: with probability $Q$ the model has $S_T = 0$, and this case enters the
+        average too. A call pays $\max(0 - K, 0) = 0$, a put $\max(K - 0, 0) = K$: the term $Q\,K$ of the put
+        below, none for the call. The value zero is there to make the far out-of-the-money puts dearer: with the
+        four lognormals alone, each with its vol $\sigma_l$ above the floor of the fit, a very steep put skew (the
+        short expiries of an index) is out of reach, while a small $Q$ raises the price of the low-strike puts and
+        leaves the options near the money almost unchanged. $Q$ is small in practice (SX5E December 2027 on 2026-11-26: $0.24\%$) and the fit keeps it below about $17\%$;
+  \item \emph{model price}: the average of these prices weighted with their probabilities, $p_l$ for lognormal $l$
+        and $Q$ for the value zero.
+\end{enumerate}
+The average is the right price because the payoff is averaged over all the values of $S_T$, and $S_T$ comes from
+lognormal $l$ with probability $p_l$ and is zero with probability $Q$: the average over all the values is the average
+of the prices of each case, weighted with the probability of the case. In formula, the model prices are
 \[
-  C(K) = \sum_l p_l\,\mathrm{Black}(F_l, K, \sigma_l, T),\qquad
-  P(K) = \sum_l p_l\,\mathrm{Black}_{\mathrm{put}}(F_l, K, \sigma_l, T) + Q\,K.
+  C(K) = \sum_{l=1}^{4} p_l\,\mathrm{Black}(\xi_l F, K, \sigma_l, T),\qquad
+  P(K) = \sum_{l=1}^{4} p_l\,\mathrm{Black}_{\mathrm{put}}(\xi_l F, K, \sigma_l, T) + Q\,K:
 \]
+the option is priced with all four lognormals, and the price of the model is the average of the four prices weighted
+with $p_l$ (plus the value zero), not their plain sum: the probabilities add up to one. Three checks: with four lognormals of the same mean
+$\xi_l F = F$ and the same vol $\sigma_l = \sigma$, and $Q = 0$, every term is $\mathrm{Black}(F, K, \sigma, T)$ and
+the price is Black--Scholes; $C(K) - P(K) = F - K$ (put-call parity, the mean of the distribution being $F$); the
+prices come from a distribution with positive probabilities, so there is no arbitrage across the strikes. The
+discount factor multiplies every term, it is applied at the end (the fit compares undiscounted prices).
 
-\emph{From the price to a vol: the smile.} The model vol at $K$ is the single Black vol that, with the market forward
-$F$, gives the price $C(K)$ or $P(K)$. With one lognormal and no mass at zero the model is Black and this vol is the
-same at every strike; the mixture is not one lognormal, so the vol changes with the strike, and that is the smile.
-The scenarios with lower forwards and higher vols, and the mass at zero, put more probability on low prices than one
-lognormal does: the low-strike puts are dearer, their vols higher (the put skew; the mass at zero gives the steep
-skew of the short expiries). A scenario with a high forward and a low vol puts less probability far above the forward:
-the high-strike calls are cheaper, their vols lower.
+\emph{Workflow at one strike $K$, the thirteen parameters given.}
+\begin{enumerate}[nosep]
+  \item \emph{Four Black prices.} Input: $K$, $F$, $T$, the means $\xi_l F$ and the vols $\sigma_l$. Output: the
+        prices in the four lognormals, $\mathrm{Black}(\xi_l F, K, \sigma_l, T)$, $l = 1, \dots, 4$ (the put
+        formula for a put).
+  \item \emph{The model price.} Input: the four prices of step 1, the probabilities $p_l$ and $Q$. Output: one price,
+        $C(K)$ or $P(K)$ above: the price of the option at strike $K$ in the model.
+  \item \emph{Its use.} The model price serves at two moments:
+        \begin{itemize}[nosep]
+          \item \emph{during the fit}: it is compared with the market price of the option at $K$; the difference,
+                turned into vol points, is the error of that option. Steps 1-3 are repeated for every quoted option
+                and the squared errors are added up; the optimiser changes the thirteen parameters and does it
+                again, until that sum is as small as possible (\emph{Fit of the smile}, below);
+          \item \emph{after the fit}, with the final parameters: the Black formula is inverted, i.e.\ the vol is
+                found that, in Black with the market forward $F$, gives exactly the model price: the \emph{model
+                vol} at $K$.
+        \end{itemize}
+  \item \emph{Smile and grid.} Steps 1-3 (after the fit) at every strike of the grid, $30\%$ to $200\%$, give the row
+        of the vol matrix of that expiry, also at the strikes without quotes.
+\end{enumerate}
+During the fit the model price measures how far the parameters are from the quotes; after it, the same price gives
+the implied vol at every strike.
 
-\emph{Example} (AAPL, December 2027, $F = 376.6$, $T = 1.09$): the fitted scenarios are a crash ($p = 1.9\%$,
-$F_l = 114$, $\sigma_l = 11\%$), lower ($52\%$, $349$, $30\%$), higher ($44\%$, $416$, $18\%$), far up ($2.0\%$,
-$461$, $6.7\%$) and default ($Q = 0.01\%$). The put with strike $80\%$ of the forward, $K = 301.3$:
-\begin{center}
-\begin{tabular}{lrrrrr}
-  \toprule
-  scenario & probability & forward & vol & put in the scenario & probability $\times$ put \\
-  \midrule
-  crash & 0.019 & 114.4 & 11.2\% & 186.87 & 3.48 \\
-  lower & 0.519 & 348.9 & 29.8\% & 20.72 & 10.75 \\
-  higher & 0.443 & 416.4 & 17.5\% & 1.00 & 0.44 \\
-  far up & 0.020 & 461.1 & 6.7\% & 0.00 & 0.00 \\
-  default & 0.0001 & -- & -- & 301.26 & 0.04 \\
-  \midrule
-  \multicolumn{5}{l}{price} & 14.71 \\
-  \bottomrule
-\end{tabular}
-\end{center}
-The single Black vol that gives $14.71$ with $F = 376.6$ is $30.0\%$; one lognormal at the at-the-money vol of the
-mixture, $26.8\%$, would give $11.34$. Across the strikes the vol goes from $34.7\%$ (put at $60\%$, $55\%$ of its
-price from the crash scenario, $44\%$ from the high-vol lower one) to $26.8\%$ at the money (the lower and higher
-scenarios) and $24.1\%$ (call at $140\%$, the lower and the low-vol higher scenarios).
+\emph{Why the vol changes with the strike.} With one lognormal and no value zero the model is Black and the model vol
+is the same at every strike; four lognormals with different means $\xi_l F$ and vols $\sigma_l$ do not make one
+lognormal, so the vol changes with the strike: the smile. The lognormals with a lower mean $\xi_l F$ and a higher vol
+$\sigma_l$, and the value zero with probability $Q$, put more probability on low prices than one lognormal does: the
+low-strike puts are dearer, their vols higher (the put skew; $Q$ gives the steep skew of the short expiries). A
+lognormal with a high mean $\xi_l F$ and a low vol $\sigma_l$ puts less probability far above the forward: the
+high-strike calls are cheaper, their vols lower.
 
-\emph{Where the parameters come from.} They are not chosen: they are the free parameters of the fit below, set so
-that the model vols match the market vols of the expiry. The constraints hold by construction (positive
-probabilities adding up to one, forwards rescaled to the market forward). The scenarios are not a forecast: they are
-a flexible shape for the distribution, and different sets can give almost the same smile. The model is fast (four
+\emph{Where the parameters come from.} They are not chosen: $p_l$, $\xi_l$, $\sigma_l$ and $Q$ are the free
+parameters of the fit below, set so that the model prices match the market prices of the expiry. The conditions hold
+by construction (positive probabilities adding up to one, means $\xi_l F$ rescaled to the market forward). The
+lognormals are not a forecast: they are a flexible shape for the distribution, and different sets can give almost
+the same smile. The model is fast (four
 Black prices per option), describes the expiry only (no dynamics), and the expiries are fitted one by one.
 
 \paragraph{Fit of the smile.} The quotes used are the out-of-the-money ones relative to the implied forward (puts below
@@ -316,54 +369,153 @@ interpolates through it). The parameters minimise
 \]
 the out-of-the-money price errors divided by the Black vega $\mathcal V_i$ of the quote (so about the vol errors), with
 the weights $w_i$ above (1 for a two-sided quote; $0.25$ for a settlement price, only without a bid / ask market). The fit is on the mid prices; the bid
-and ask are only reported against the fitted smile. Parametrisation and bounds: the weights $Q, p_l$ by a softmax (each
-away from 0 and 1, $Q$ at most about 17\%), the forwards by $F_l \propto F e^{m_l}$ with $|m_l| \le 3$ (rescaled so that
-$\sum_l p_l F_l = F$), the vols by $\sigma_l\sqrt T = e^{s_l}$ with $\sigma_l$ between a quarter of the at-the-money
-vol of the expiry (at least $0.5\%$) and $300\%$ (up to $0.3/\sqrt T$ on expiries shorter than about four days). The
-floor on the vols matters: the least squares has more freedom than the quotes need where the strikes are sparse, and
-without it puts a lognormal on a vol near zero, an almost point mass in the density (up to $12\%$ of probability on the
-2026-11-13 snapshot), for a gain of hundredths of a vol point; at a quarter of the at-the-money vol the density is
-smooth, the fit error grows by hundredths of a vol point at most and the quotes repriced within bid / ask are the
-same. The start is ordered (from the lowest forward with the highest vol to the
-highest forward with the lowest, central weights
-larger, $Q \approx 0.1\%$), which removes the exchange symmetry of the components; when that fit is above 0.2 vol
-points rms, a second one starts from the parameters of the previous expiry and the better is kept. The rms of the
-weighted vol errors measures the fit.
+and ask are only reported against the fitted smile.
 
-\paragraph{Expiries with a wing free of quotes.} A very short expiry quoted only near the money (no quote outside
-$90\%$--$110\%$ of the forward), or a long one quoted on one side of the forward only (puts only), has nothing that
-shapes a wing. An expiry less than 7 days away is treated so whatever its quotes: only those within $90\%$--$110\%$
-of its forward are kept. Further out, with a few days left, the prices are tiny against their spreads and do not
-measure a smile (on 2026-11-25 a 2-day SOXX expiry quoted down to 85\% gave a 647\% vol at 30\% of the spot).
-Following Bloomberg's short-term extrapolation, the smile of the next complete expiry $T'$ (the
-previous one for the last expiries) is carried to its maturity $T$: probabilities and scenario vols $\sigma_l$ kept,
-$\ln\xi_l$ scaled by $\sqrt{T/T'}$; for a short expiry its vols are scaled by a common factor to the expiry's own
-at-the-money vol (and the $\ln\xi_l$ too when the spread of the scenario forwards alone gives more than that vol:
-on SPX, 3 days, the guide's spread gave 15.8\% against an at-the-money vol of 15.2\%). A point of the grid where no
-smile has an implied vol (a price of zero) is extended along the wing before the interpolation in time. That smile guides the fit of the expiry: a few points of it beyond the quotes, with weight $0.1$, and
-the start of the least squares; the expiry's own quotes are fitted as usual.
+\emph{The unknowns as the optimiser sees them.} The optimiser moves thirteen unconstrained numbers, turned into the
+parameters so that the conditions always hold:
+\begin{itemize}[nosep]
+  \item the probabilities $Q, p_1, \dots, p_4$ from five numbers $a_0, \dots, a_4$ by $Q = e^{a_0}/\sum_j e^{a_j}$,
+        $p_l = e^{a_l}/\sum_j e^{a_j}$ (positive, adding up to one); bounds $|a_j| \le 15$ (each probability away
+        from 0 and 1) and $a_0 \le \ln 0.2$ ($Q$ at most about $17\%$);
+  \item the means $\xi_l F$ from four numbers $m_l$ by $\xi_l \propto e^{m_l}$, rescaled so that
+        $\sum_l p_l\,\xi_l = 1$ (the forward repriced); bounds $|m_l| \le 3$;
+  \item the vols $\sigma_l$ from four numbers $s_l$ by $\sigma_l\sqrt T = e^{s_l}$; bounds: $\sigma_l$ between a
+        quarter of the at-the-money vol of the expiry (at least $0.5\%$) and $300\%$ (up to $0.3/\sqrt T$ on
+        expiries shorter than about four days).
+\end{itemize}
+The floor on the vols $\sigma_l$ matters: the least squares has more freedom than the quotes need where the strikes
+are sparse, and without it puts a lognormal on a vol near zero, an almost point mass in the density (up to $12\%$ of
+probability on the 2026-11-13 snapshot), for a gain of hundredths of a vol point; at a quarter of the at-the-money vol
+the density is smooth, the fit error grows by hundredths of a vol point at most and the quotes repriced within bid /
+ask are the same.
+
+\emph{The initial guess.} With $\sigma_{\mathrm{ATM}}$ the market vol at the forward (interpolated between the quotes
+around it), the four lognormals are placed in order, $l = 1, \dots, 4$, with the positions $u_l = -1, -\tfrac13,
+\tfrac13, 1$:
+\begin{itemize}[nosep]
+  \item probabilities $p_l \propto e^{-u_l^2}$: $14.6\%$, $35.4\%$, $35.4\%$, $14.6\%$ (the central ones larger),
+        and $Q \approx 0.04\%$ (raw weight $10^{-3}$ against theirs);
+  \item means $\xi_l F$ with $\xi_l \propto \exp\!\big(0.12\,u_l \max(\sigma_{\mathrm{ATM}}\sqrt T, 0.05)\big)$,
+        rescaled to $\sum_l p_l\,\xi_l = 1$: just below the forward for $l = 1, 2$, just above for $l = 3, 4$;
+  \item vols $\sigma_l = \sigma_{\mathrm{ATM}}\,(1 - 0.35\,u_l)$: $1.35$, $1.12$, $0.88$ and $0.65$ times
+        $\sigma_{\mathrm{ATM}}$, the highest vol on the lowest mean.
+\end{itemize}
+The start is about Black at the at-the-money vol with a mild put skew built in. Its order (lowest mean with the
+highest vol first) tells the four lognormals apart: without it the same fit could come out with the lognormals in any
+order, and the warm start below would compare parameters of different lognormals.
+
+\emph{The optimisation.} A least squares with bounds (trust region): at the current parameters,
+\begin{enumerate}[nosep]
+  \item the weighted vol error of every quote, $e_i = w_i\,(V_{\mathrm{model}}(K_i) - \mathrm{Black}(F, K_i,
+        \sigma^{\mathrm{mkt}}_i, T)) / \mathcal V_i$, the model price from the workflow above;
+  \item how each error changes when each of the thirteen numbers moves a little (the Jacobian, by finite differences);
+  \item from these, the step of the thirteen numbers that most reduces $\sum_i e_i^2$, kept within a maximum size
+        (the trust region) and within the bounds;
+  \item if $\sum_i e_i^2$ decreases, the step is accepted and the region enlarged; otherwise it is rejected and the
+        region shrunk;
+  \item back to 1, until the sum, the step or the gradient change by less than $10^{-10}$ (relative), or after 600
+        evaluations of the errors.
+\end{enumerate}
+
+\emph{A second start.} When this fit leaves an rms above $0.2$ vol points and an earlier expiry has been fitted, the
+fit is run again from the final parameters of that expiry, and the one with the smaller rms is kept (neighbouring
+expiries have similar smiles, so this start is often closer than the generic one).
+
+\emph{The result.} The final $p_l$, $\xi_l$, $\sigma_l$ and $Q$ of the expiry, and the rms of the weighted vol errors
+$e_i$, which measures the fit.
+
+\paragraph{Expiries with a wing free of quotes.} The fit sets the smile only where there are quotes: outside them
+the shape of the mixture is not constrained. When an expiry has quotes only near the money, or only on one side of
+the forward, one or both of its wings are constrained by nothing. Such an expiry takes the shape of its wings from a
+nearby expiry, following Bloomberg's short-term extrapolation.
+
+\emph{Which expiries.} Two cases:
+\begin{enumerate}[nosep]
+  \item \emph{narrow}: every quote used lies within $90\%$--$110\%$ of the forward. Every expiry less than seven days
+        away is in this case, whatever its quotes: only the quotes within $90\%$--$110\%$ of its forward are kept,
+        because with a few days left the prices further out are tiny against their bid / ask spreads and their
+        implied vols do not measure a smile;
+  \item \emph{one-sided}: the out-of-the-money quotes are all on one side of the forward (e.g.\ puts only), as on
+        some long expiries.
+\end{enumerate}
+The other expiries are \emph{complete}.
+
+\emph{What is done, for an expiry $T$ in one of the two cases.}
+\begin{enumerate}[nosep]
+  \item \emph{The guide expiry} $T'$: the first complete expiry after $T$; for the last expiries, when none follows,
+        the last complete one before $T$.
+  \item \emph{The guide smile}: the mixture of $T'$ carried to $T$. The probabilities $p_l$ and $Q$ and the vols
+        $\sigma_l$ of the lognormals are kept; the means are moved towards the forward, $\ln\xi_l$ scaled by
+        $\sqrt{T/T'}$ (the spread of the means grows with the square root of the time, as the spread of a
+        lognormal does).
+  \item \emph{Narrow expiries only}: the guide smile is brought to the at-the-money vol of the expiry itself (from
+        the fit of its own quotes): all the vols $\sigma_l$ are multiplied by the same factor, chosen so that the
+        at-the-money vol of the guide equals that of the expiry (a factor between $0.2$ and $5$). When no such factor
+        exists, because the spread of the means $\xi_l F$ alone already gives an at-the-money vol above the
+        expiry's, the $\ln\xi_l$ are multiplied by the factor too.
+  \item \emph{The fit again}: the mixture of $T$ is fitted to its own quotes (weight 1, $0.25$ for a settlement
+        price) together with the vols of the guide smile at the moneyness points $50\%$, $60\%$, $70\%$, $80\%$,
+        $85\%$, $115\%$, $120\%$, $130\%$, $150\%$ of the forward that lie outside the quotes of $T$, with weight
+        $0.1$; the least squares starts from the parameters of the guide smile.
+\end{enumerate}
+The result: near the money the smile follows the expiry's own quotes (weight 1 against 0.1), and its wings follow
+the shape of the guide expiry. The report records the guide expiry of each guided expiry.
+
+Separately, on the output grid: at a far strike where a smile gives no implied vol (a model price of zero, below
+the precision of the inversion) the vol is continued linearly in log-moneyness from the two nearest points of that
+side, before the interpolation in time (\emph{The surface}, below).
 
 \paragraph{The smile beyond the quotes.} Between the lowest and the highest quote of an expiry the smile is the
-mixture; beyond them no quote constrains the mixture's tail, which can bend down or carry a bump. There the total
-variance $w(k) = \sigma^2 T$, $k = \ln(K/F)$, continues as a straight line from the edge of the quotes, with the
-slope of the mixture at the edge, kept within Lee's bound $|w'| \le 2$ \citep{lee2004} and never decreasing away from
-the money. A straight line drops the curvature of the smile at the edge, which can make the density negative:
-butterfly arbitrage is absent when \citep{gatheral2006}
+mixture, fitted to the quotes. Beyond them no quote constrains the mixture, whose vols can bend down or show a bump
+there. So on each side, beyond the quotes, the mixture is replaced by a straight line in total variance.
+
+\emph{The straight wing.} With $k = \ln(K/F)$ the log forward moneyness and $w(k) = \sigma(k)^2 T$ the total
+variance of the smile at $k$, from a \emph{junction} point $k_j$ outwards
+\[
+  w(k) = w(k_j) + s\,(k - k_j),
+\]
+with $w(k_j)$ the total variance of the mixture at the junction and $s$ its slope there, $s = w'(k_j)$ measured from
+the inside, with two limits:
+\begin{itemize}[nosep]
+  \item the total variance does not decrease away from the money: $s \ge 0$ on the call side, $s \le 0$ on the put
+        side;
+  \item Lee's bound \citep{lee2004}: $|s| \le 2$ (beyond it the wing prices would admit arbitrage at extreme
+        strikes).
+\end{itemize}
+A limit that would bend the smile towards the money at the junction is not applied: that junction is discarded. The
+junction stays out of the money, $|k_j| \ge 0.05$.
+
+\emph{The density check.} A straight line has no curvature, which can make the density of $S_T$ negative or very
+small on the wing. Butterfly arbitrage is absent when \citep{gatheral2006}
 \[
   g(k) = \Big(1 - \frac{k\,w'}{2w}\Big)^2 - \frac{w'^2}{4}\Big(\frac1w + \frac14\Big) + \frac{w''}{2} \ge 0,
 \]
-checked on the straight wing ($w'' = 0$) out to $10\%$ and $400\%$ of the forward. $g$ is the risk-neutral density
-divided by the Black density of the same total variance, so $g \ge 0$ is not enough: a wing with $g$ close to $0$ says
-that the underlying almost never ends there, and the local vol of \S\ref{sec:mp-models}, $\sigma^2_{\mathrm{loc}} =
-\partial_T w / g$, explodes on that band (on 2026-11-13 the straight wing of SX5E at 2Y started at 68\% of the forward
-with $g = 0.02$: local vol 183\% at 64\%, a spiky price in the spot and a meaningless AAD delta). The wing must keep a
-margin, $g \ge 0.25$ ($g = 1$ on a flat smile). The mixture is often steepest at its last quotes, so the starting
-point is searched at the edge of the quotes, then inside them up to $0.2$ in $k$, where the smile is less steep (the
-line replacing the smile there must stay within $0.25$ vol points of it), then beyond the edge, the mixture kept up to
-that point. If no starting point reaches the margin, the one with the largest density among those with $g \ge 0$; if
-none, the mixture's own tail is kept (a density, free of arbitrage) and marked unreliable, as on expiries of a few
-days quoted only near the money. A thin density inside the quotes (a mixture with two separate bodies, e.g. ISP at
-3Y quoted only between 63\% and 90\%) is not touched by the wings: the floor of the local vol covers it.
+here with $w' = s$ and $w'' = 0$, checked on the wing out to $10\%$ (put side) and $400\%$ (call side) of the forward,
+with $w > 0$ there. $g$ is the density of $S_T$ divided by the Black density of the same total variance ($g = 1$ on
+a flat smile), so $g \ge 0$ alone is not enough: with $g$ close to $0$ the underlying almost never ends on that band,
+and the local vol of \S\ref{sec:mp-models}, $\sigma^2_{\mathrm{loc}} = \partial_T w / g$, becomes very large there
+(prices that jump with the spot, unstable deltas). The wing must keep a margin: $g \ge 0.25$ on all of it.
+
+\emph{The choice of the junction.} The candidates are tried in this order, and the first one whose wing keeps the
+margin is taken:
+\begin{enumerate}[nosep]
+  \item the edge of the quotes (the lowest or the highest quoted strike);
+  \item points inside the quotes, up to $0.2$ in $k$ from the edge. The mixture is often steepest at its last quotes,
+        and inside, where it is less steep, the wing can keep the margin. Here the straight line replaces the smile
+        between the junction and the edge, so it must stay within $0.25$ vol points of the mixture there (the quotes
+        stay repriced);
+  \item points beyond the edge, up to $80\%$ of the way to the end of the check ($10\%$ or $400\%$); between the edge
+        and the junction the mixture is kept.
+\end{enumerate}
+If no candidate reaches the margin, the one with the largest $\min g$ among those with $g \ge 0$ is taken. If there
+is none, the mixture's own tail is kept (a density, so free of arbitrage) and those points are marked
+\emph{unreliable}; this happens on expiries of a few days quoted only near the money.
+
+\emph{Reliable points.} The points between the quotes, and the points of a straight wing, are \emph{reliable};
+the points of a kept mixture tail are not. The distinction is used by the calendar step of the surface (below).
+
+A density that is small inside the quotes (a mixture with two separate bodies, when the quotes leave a gap) is not
+changed by the wings: the floor on $g$ in the local vol (\S\ref{sec:mp-models}) covers it.
 
 \paragraph{The surface.} On the output grid, at the forward moneyness $K/F(t)$ (with the forward of the repo term
 structure above):
@@ -376,15 +528,46 @@ structure above):
   \item between two expiries, the total variance $\sigma^2 t$ interpolated in time by a monotone cubic (PCHIP) through
         the smiles of all the expiries, which keeps the monotonicity of the calendar step;
   \item before the first expiry, the vols of the first smile;
-  \item after the last expiry $T_n$, the last mixture carried to $t$: the vols $\sigma_l$ unchanged (flat),
-        $\ln\xi_l = \ln(F_l/F)$ scaled by $\sqrt{t/T_n}$, survival probability halfway between $1 - Q(T_n)$ and its exponential decay;
-        when its at-the-money vol is below the Heston-like level
-        $\sigma_H^2(t) = \theta + (v_0 - \theta)(1 - e^{-\kappa t})/(\kappa t)$, fitted to the at-the-money vols of the
-        expiries \citep{gatheral2006}, all the vols $\sigma_l$ are scaled up by the same factor to reach it; the edges of
-        the quotes carried in $\ln(K/F)/\sqrt t$ and the same wings, never below the last expiry;
+  \item after the last expiry $T_n$: the extrapolation of the next paragraph;
   \item at extreme strikes where a vol cannot be inverted, the vol is linear in log-moneyness from the two nearest
         nodes \citep{lee2004}.
 \end{itemize}
 The surface is stored on the listed expiries, then one point a year up to six years, at strikes from $30\%$ to $200\%$
 of the spot, every $5\%$ below $95\%$ (where the barriers of the autocallables sit), then $97.5\%$, $100\%$, \dots,
 $150\%$, $175\%$, $200\%$.
+
+\paragraph{Beyond the last expiry.} The listed options of an underlying stop at some expiry $T_n$ (often two or three
+years for a single stock); the surface goes to six years. At a time $t > T_n$ the smile is built in five steps.
+\begin{enumerate}[nosep]
+  \item \emph{The last smile carried to $t$.} The mixture of $T_n$ is moved to $t$: the vols $\sigma_l$ of the
+        lognormals are kept (the smile keeps its vol level), the means move away from the forward, $\ln\xi_l$
+        multiplied by $\sqrt{t/T_n}$ (as in the guided expiries, the spread of the means grows with the square root
+        of the time).
+  \item \emph{The probability of the value zero.} At $T_n$ it is $Q_n$, the survival $1 - Q_n$. Two simple
+        extrapolations: keep it ($1 - Q_n$ at every $t$), or let the value zero arrive at a constant rate,
+        $e^{-\lambda t}$ with $e^{-\lambda T_n} = 1 - Q_n$. The survival at $t$ is halfway between the two; $Q(t)$ is one
+        minus it, and the probabilities $p_l$ are multiplied by the same factor so that they still add up to one
+        with $Q(t)$.
+  \item \emph{The at-the-money level.} A term structure of the at-the-money vols is fitted to all the calibrated
+        expiries, the Heston-like form \citep{gatheral2006}
+        \[
+          \sigma_H^2(t) = \theta + (v_0 - \theta)\,\frac{1 - e^{-\kappa t}}{\kappa t},
+        \]
+        $v_0$ the short-term variance, $\theta$ the long-term one, $\kappa$ how fast it moves from one to the other.
+        The three parameters are found by least squares: with $\sigma_{\mathrm{ATM}}(T_i)$ the at-the-money vol of
+        the smile of each calibrated expiry $T_i$ (the mixture at the forward), $v_0$, $\theta$ and $\kappa$ minimise
+        $\sum_i \big(\sigma_H(T_i) - \sigma_{\mathrm{ATM}}(T_i)\big)^2$, starting from $\kappa = 1$, $v_0$ the square
+        of the at-the-money vol of the first expiry and $\theta$ that of the last one, with $0.05 \le \kappa \le 10$
+        and $v_0$, $\theta$ between $10^{-4}$ and $4$ (vols from $1\%$ to $200\%$). With fewer than three expiries
+        there is not enough to fit three parameters, and $\sigma_H$ is the at-the-money vol of the last one. When the at-the-money vol
+        of the carried smile is below $\sigma_H(t)$, all its vols $\sigma_l$ are multiplied by the same factor to
+        reach it; when it is above, nothing changes (the level is only raised: a last expiry with a low at-the-money
+        vol does not keep the long end below the trend of the listed expiries).
+  \item \emph{The wings.} The edges of the quotes of $T_n$ are carried to $t$ in $\ln(K/F)/\sqrt t$ (the same
+        distance from the money in standard deviations), and beyond them the straight wings of \emph{The smile beyond
+        the quotes} are built on the carried smile, with the same rules.
+  \item \emph{Not below the last expiry.} At each forward moneyness the total variance at $t$ is at least that of
+        $T_n$ (no calendar arbitrage against the last expiry).
+\end{enumerate}
+The forward moneyness at $t$ is $K/F(t)$, with the forward of the repo curve (held flat beyond its last pillar,
+above).

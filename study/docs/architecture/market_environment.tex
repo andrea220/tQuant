@@ -158,7 +158,9 @@ Dividends & declared: \code{DVD\_HIST\_ALL} (cash, future ex-date, with the paym
 Repo & not downloaded: implied by the listed options (put-call parity per expiry, \code{implied\_repo\_curve}) as a
   curve (\code{eq\_repo.csv}); the borrow on top of the dividends above & same, on the projected and extrapolated
   dividends \\
-Options (vol surface) & \code{CHAIN\_EXPIRATION\_DATES}, then \code{CHAIN\_TICKERS} per selected expiry (strikes 40\%--200\%
+Options (vol surface) & \code{CHAIN\_EXPIRATION\_DATES}, then \code{CHAIN\_TICKERS} per selected expiry
+  (\code{select\_expiries}: one expiry per week, the Friday or the Thursday of a holiday Friday, the first
+  \code{weekly\_expiries} that are not a monthly, then monthlies, quarterlies, one a year; strikes 25\%--250\%
   of the spot, unadjusted contracts, main exchange); American; main root and weekly roots (\code{ENI IM}, \code{2ENI},
   \code{4ENI}) & same requests; European; one root (\code{SX5E}) or main and weekly (\code{SPX}, \code{SPXW}) \\
 Quotes & \code{PX\_BID}, \code{PX\_ASK}, \code{PX\_LAST} (settlement when there is no bid / ask),
