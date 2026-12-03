@@ -42,6 +42,10 @@ with a wing free of quotes), repo curves, index dividends implied with the repo 
 3. [ ] **Single stocks: dividends and long repo.** The Bloomberg projections are used as downloaded and the repo
    absorbs the rest of the carry: check that the implied repo of the long quoted expiries is plausible (ENI and ISP
    to 2029, AAPL and MSFT to Jan-2029) and what a projection error does to it.
+4. [ ] **Index repo from total return futures.** The listed options give the repo to two or three years; the Eurex
+   TRF spreads (EURO STOXX 50, quarterly to about five years) give it beyond: download them and imply the repo by
+   inverting `TotalReturnFuturePricer` (not minus the spread: the spread also carries the interest on the
+   dividends to the expiry), with the dividends from the dividend futures (item 1)
 
 Then (in order):
 
@@ -63,11 +67,9 @@ Then (in order):
 - [ ] **Variance swaps and Heston pricer**: variance swap fair strike by static replication on the smile (OTM strip,
       log-contract) with AAD vega per node; MC check (realised variance) under LV / Heston (Heston closed form for the
       expected variance). `HestonPricer` for `VanillaOption` (COS, calibrated Heston from the market) in the factory.
-- [ ] **Total return swaps**: `TotalReturnSwap(Product)` (equity leg: price return + dividends, periodic resets,
-      notional reset or fixed; funding leg: floating index + spread, reusing `flows/`), `TotalReturnSwapPricer`
-      (equity leg from the market forwards / dividends / repo, funding leg as a floating leg on the curves). Tests:
-      at-inception fair spread = repo vs funding basis, MtM after a fixing, deltas to spot / dividends / repo /
-      pillars vs bumps.
+- [ ] **Total return swaps, rest**: the TRS with a fixed notional (units reset each period: a convexity
+      correction with discrete dividends), rate fixings for the current period (now the forward from today), a
+      Tradepad screen.
 - [ ] **Multi-asset with stochastic vol** (after the local vol worst-of, done): the `2n x 2n` correlation of spots and variances has to be completed
       from the asset-asset block and the per-asset spot-vol `rho_i` (Kahl-Günther: `<W_i, Z_j> = rho_ij rho_j`,
       `<Z_i, Z_j> = rho_ij rho_i rho_j`, positive semi-definite by construction but low variance-variance correlation;

@@ -3,74 +3,162 @@
 % ─────────────────────────────────────────────────────────────────────────────
 \subsection{Forwards and dividends}
 
-\begin{question}{\Theory \diff{1}}{Put--call parity with dividends}
-Write put--call parity for an underlying paying discrete dividends.
-\end{question}
-\begin{answer}
-$C - P = S_0 - \mathrm{PV}(\text{div}) - K\,P(0,T)$.
-\end{answer}
-
 \begin{question}{\Theory \Practice \diff{1}}{The forward implied by put--call parity}
-You see the prices of a call and a put on the same strike and expiry. How do you get the forward? And if the discount
-factor is not known either?
+You see the prices of a European call and a European put on the same strike and expiry. How do you get the forward?
+And if the discount factor is not known either?
 \nb{collar\_and\_implied\_forward.ipynb}
 \end{question}
 \begin{answer}
-Parity in forward form, $C(K) - P(K) = P(0,T)\,(F - K)$, gives $F = K + (C - P)/P(0,T)$ with $P(0,T)$ from the curve.
-$C - P$ is linear in $K$ with slope $-P(0,T)$ and intercept $P(0,T)\,F$: with two or more strikes a straight-line fit
-of $C - P$ against $K$ gives both the implied discount factor and the forward (in practice over the liquid strikes near
-the money, which also averages out the bid--ask noise). Only European options: for American ones parity is an
-inequality. In the notebook (1Y calls and puts on TICKER1 from 80\% to 120\% of spot, \code{BlackScholesPricer}): slope
-$-0.977816$, forward $232.263$, both equal to the curve's discount factor and to \code{eq.forward(T)} to $10^{-6}$
-(the quotes are model prices, so parity holds exactly).
+The options must be European: parity is an identity only for them (an American option can be exercised early, and
+parity becomes an inequality).
+
+\emph{Discount factor known.} Start from parity in terms of the forward (\emph{Put--call parity with dividends}, in Options and
+Black--Scholes),
+\[
+  C(K) - P(K) = P(0,T)\,\big(F - K\big).
+\]
+Divide by $P(0,T)$ and solve for $F$:
+\[
+  F = K + \frac{C(K) - P(K)}{P(0,T)},
+\]
+with $P(0,T)$ from the discount curve. In words: the forward is the strike plus the difference of the call and the put
+brought to the expiry. A call dearer than the put means a forward above the strike, a put dearer than the call a
+forward below it.
+
+\emph{Discount factor unknown.} Look at several strikes of the same expiry. Written as
+$C(K) - P(K) = P(0,T)\,F - P(0,T)\,K$, the difference of call and put is a straight line in $K$:
+\begin{itemize}[nosep]
+  \item its slope is $-P(0,T)$, which gives the discount factor;
+  \item its intercept is $P(0,T)\,F$, which, divided by $P(0,T)$, gives the forward.
+\end{itemize}
+Two strikes are enough in theory; in practice a straight-line fit over the liquid strikes near the money, which also
+averages out the bid--ask noise of each price.
 \end{answer}
 
 \begin{question}{\Theory \Practice \diff{2}}{Put--call parity for American options}
-Does put--call parity hold for American options? What can you say about $C_A - P_A$?
+Does put--call parity hold for American options? What does it mean for the forward you read from American quotes?
 \nb{collar\_and\_implied\_forward.ipynb}
 \end{question}
 \begin{answer}
-No: early exercise turns the equality into bounds. With dividends of present value $D$,
+No. An American option is worth its European twin plus an early-exercise premium:
 \[
-  S_0 - D - K \;\le\; C_A - P_A \;\le\; S_0 - K\,P(0,T).
+  C_A = C_E + e_C, \qquad P_A = P_E + e_P, \qquad e_C, e_P \ge 0.
 \]
-Upper bound: the put can be exercised early ($P_A \ge P_E$) while the call gains from early exercise only to capture a
-dividend. Lower bound: a call plus $K + D$ in cash is worth at least a put plus the stock, whenever the put is
-exercised. The European $C_E - P_E$ lies inside the band. In the notebook (spot 100, a dividend of 2, 3\% rate, 25\% vol,
-Bjerksund--Stensland): at $K = 100$, $C_A - P_A = 0.76$ in $[-2.00, 2.96]$, against $C_E - P_E = 0.99$; the gap is
-the put's early-exercise premium (0.23), which grows with the strike (1.06 at 120).
+Subtracting, and using European parity $C_E - P_E = P(0,T)\,(F - K)$:
+\[
+  C_A - P_A = P(0,T)\,(F - K) + (e_C - e_P).
+\]
+The difference of the American prices is the European parity plus an unknown term $e_C - e_P$.
+
+\emph{The two premia.}
+\begin{itemize}[nosep]
+  \item $e_P$, the put: large when the put is deep in the money and rates are positive (receiving $K$ now is worth
+        more than receiving it at $T$);
+  \item $e_C$, the call: non-zero only with a dividend before the expiry (exercising just before the ex-date captures
+        it); without dividends $e_C = 0$, an American call is worth the European one.
+\end{itemize}
+
+\emph{Consequence for the forward.} $K + (C_A - P_A)/P(0,T)$ is not the forward: it is off by $(e_C - e_P)/P(0,T)$,
+usually below it, the put's premium being the larger. The premia must be removed first, i.e.\ the American prices
+turned into European ones (de-Americanization, next question); then European parity gives the forward.
 \end{answer}
 
 \begin{question}{\Theory \Practice \diff{3}}{The implied forward from American options}
-Single-stock options are American. How do you get the implied forward (or repo) from their quotes?
-\nb{collar\_and\_implied\_forward.ipynb}
+Single-stock options are American. How do you get the implied forward (and the repo) from their quotes? How does
+tQuant do it?
+\nb{equity\_vol\_calibration.ipynb}
 \end{question}
 \begin{answer}
-Not from European parity: $K + (C_A - P_A)/P(0,T)$ is biased by the early-exercise premia (mostly the put's). With
-rates and dividends known, the forward is a function of the repo: for a trial repo, imply the vol from the American
-call and from the American put at the same strike with an American model (tree, Bjerksund--Stensland); the implied repo
-is the one at which the two implied vols coincide, since a single forward and a single vol must price both. Use the
-strikes near the money, where both are liquid. Alternatively, de-Americanise each quote (subtract the model's
-early-exercise premium) and apply European parity, iterating because the premium depends on the forward. In the
-notebook (true repo 1\%): European parity gives a forward of $99.85$ instead of $100.01$; equal implied vols give the
-repo of $1.000\%$, the vol of $25.00\%$ and the true forward.
+Not from European parity directly: $K + (C_A - P_A)/P(0,T)$ is off by the early-exercise premia (previous question).
+The premia are removed first, then European parity gives the forward. But the premia depend on the forward itself
+(through the carry of the American model), so the forward is found by iteration. This is \code{implied\_forward}, run
+for every listed expiry when a snapshot is built (\code{calibrate\_snapshot\_vols}); the Market Data page of tqstudio
+shows the result (forwards, repo curve).
+
+\emph{Inputs of one expiry:} the call and put quotes with a two-sided market at the same strikes (mid prices), the
+discount factor $P(0,T)$ and the rate $r = -\ln P(0,T)/T$ from the curve, the spot $S_0$ of the quotes and the present
+value $\mathrm{PV_{div}}(T)$ of the forecast dividends.
+
+\emph{The iteration}, from a starting forward $F$ (the one of the snapshot's repo):
+\begin{enumerate}[nosep]
+  \item \emph{Two strikes around $F$}: the highest strike $\le F$ and the lowest $> F$ with both a call and a put
+        quoted.
+  \item \emph{De-Americanize}, at each of the two strikes, on the current $F$ (carry $q = r - \ln(F/S_0)/T$):
+        the implied vol of the American mid with Bjerksund--Stensland, then the European price at that vol; for the
+        call and for the put. The European prices $C_E$, $P_E$ are the quotes without their early-exercise premia.
+  \item \emph{European parity}: at each strike $K + (C_E - P_E)/P(0,T)$; the new forward is the average of the two.
+  \item \emph{Repeat} (secant steps on new forward minus current forward) until the forward moves by less than
+        $10^{-10}$ (relative) and lies between its two strikes. If noisy quotes make it jump between two pairs of
+        strikes (the forward of each pair falling in the other pair), the mean of the two is taken.
+\end{enumerate}
+
+\emph{Outputs.}
+\begin{itemize}[nosep]
+  \item the forward $F(T)$;
+  \item a bid / ask range: the same parity with the call bid and the put ask (lowest forward), the call ask and the put
+        bid (highest), with the premia of step 2;
+  \item the repo: the forecast dividends are kept, the rest of the carry is the repo,
+        $q_r(T) = -\frac1T \ln \frac{F(T)\,P(0,T)}{S_0 - \mathrm{PV_{div}}(T)}$.
+\end{itemize}
+The repos of the expiries from 30 days on make the repo curve of the snapshot (shorter expiries keep their own forward:
+a small error on the forward is a large rate over a few days). For European options (an index) step 2 is skipped: the
+iteration only settles the two strikes around the forward.
+
+An alternative in the literature: for a trial repo imply the vol of the American call and of the American put at the
+same strike; the right repo is the one at which the two vols coincide (one forward and one vol must price both).
 \end{answer}
 
 \begin{question}{\Theory \Practice \diff{2}}{The implied repo}
-What is the repo of a stock and why does it exist? How do you get the repo implied in a forward?
+What is the repo of a stock and why does it exist? What does it mean that a stock "goes special"? How do you get the
+repo implied in a forward?
 \nb{collar\_and\_implied\_forward.ipynb}
 \end{question}
 \begin{answer}
-The repo is the fee for lending the stock: a short seller (e.g.\ a dealer hedging a long call, or an arbitrageur selling
-the stock against the forward) must borrow it and pay that fee to the lender, so whoever holds the stock earns it. It
-lowers the forward like a dividend yield: $F = (S_0 - \mathrm{PV}(\text{div}))\,e^{-q_{\text{repo}}T}/P(0,T)$, hence
+\emph{Why it exists.} To sell a stock short you must first borrow it from someone who owns it (funds and custodians
+lend their holdings in the securities-lending market). The borrower pays the lender a fee; that fee, as a yearly
+rate, is the repo of the stock. Who borrows: a dealer delta-hedging a long call (short the underlying), an
+arbitrageur selling the stock against a synthetic forward, short-selling funds, merger and convertible arbitrage
+(long the target or the bond, short the stock).
+
+\emph{Its effect on the forward.} Owning the stock earns the dividends and, lent out, the repo $q$. A dealer selling
+the stock forward hedges by buying it today, financed at the rate $r$, and lends it until $T$: the net cost of carry
+is $r - q$ less the dividends, so
 \[
-  q_{\text{repo}} = -\frac{1}{T}\ln\frac{F\,P(0,T)}{S_0 - \mathrm{PV}(\text{div})}.
+  F = \big(S_0 - \mathrm{PV}(\text{div})\big)\,\frac{e^{-qT}}{P(0,T)}:
 \]
-Hard-to-borrow stocks have a high repo (forward well below the carry). The forward from options gives only the
-combination of dividends and repo: the implied repo also absorbs the error in the dividend forecast and any funding
-spread, which is why the option market is read as an implied dividend / repo pair. In the notebook (TICKER1, implied
-forwards at every expiry of the surface, \code{eq.pv\_dividends(T)}): $0.046\%$ at every expiry, the snapshot's repo.
+the higher the repo, the lower the forward, like a dividend yield.
+
+\emph{General collateral and special.} Most stocks (large caps, index members) have far more supply of lending than
+demand: the fee is a few basis points a year, the repo close to zero (general collateral). A stock \emph{goes special}
+when it becomes hard to borrow, the demand to borrow exceeding the supply, and the fee rises from tens of basis
+points to several percent a year. Typical causes: a large short interest against the free float, or a small float;
+corporate events (mergers, rights issues, convertible issues); the days around an ex-dividend date (trades on the tax
+treatment of the dividend); the risk of a recall (the lender takes the stock back and the short must buy it, a short
+squeeze).
+
+\emph{What it does to the options.} With a high repo the forward falls well below the one from rates and dividends,
+and in put--call parity $C - P = P(0,T)\,(F - K)$ is lower: the puts are dear against the calls. It is not an
+arbitrage: exploiting it needs selling the stock short, i.e.\ borrowing it at that repo, or not finding it at all.
+The term structure is often not flat: high on the expiries close to the event, lower beyond. For a dealer short the
+stock to hedge, the repo is also a cost of the hedge.
+
+\emph{The repo implied in a forward.} With the forward from the options (European parity, or de-Americanized quotes),
+the discount factor and the forecast dividends known, the repo is what is left of the carry:
+\[
+  q = -\frac{1}{T}\ln\frac{F\,P(0,T)}{S_0 - \mathrm{PV}(\text{div})}.
+\]
+It absorbs everything the dividend forecast misses (an error on the dividends) and any funding spread, so the option
+market really gives a dividend / repo pair (next question).
+
+\emph{Conventions.} The exact relation uses the discount factor of the curve, $1/P(0,T) = e^{rT}$ with $r$ the
+continuously compounded zero rate, and a continuous repo $q$. The textbook form $F = S_0\,(1 + (r - q)\,T) -
+\text{div}$ is the same in simple interest (money-market rates, dividends paid at $T$): close on a few months, not on
+several years. Repo and total return swap spreads are quoted in basis points a year, simple, ACT/360: they are
+converted before being compared with a continuous $q$.
+
+\emph{On an index the implied repo is a catch-all}: everything in the forward that spot, rates and dividends do not
+explain. Besides the lending fee, the tax withheld on the dividends (the holder receives them net), the cost of
+holding the stocks on a balance sheet, transaction costs. It can be negative (next questions).
 \end{answer}
 
 \begin{question}{\Theory \diff{2}}{Implied dividends or implied repo?}
@@ -83,6 +171,230 @@ separated with other markets: dividends from dividend futures / swaps (index div
 forecasts, the repo from the securities-lending market (borrow fees); what is left in the option-implied forward is
 then attributed to the other. The term structure helps too: dividends are jumps at the ex-dates, the repo a smooth
 rate, so implied forwards just before and after an ex-date isolate the dividend.
+\end{answer}
+
+\begin{question}{\Theory \diff{2}}{Negative implied repo on an index}
+The forward of the EURO STOXX 50 implies a negative repo. Is it an arbitrage? Where does it come from?
+\end{question}
+\begin{answer}
+\emph{What it means.} Holding the stocks normally earns the repo ($\ge 0$): the forward is at most the funding-only
+forward $(S_0 - \mathrm{PV}(\text{div}))/P(0,T)$. A negative implied repo puts the forward above it.
+
+\emph{The arbitrage on paper.} Sell the forward, buy the basket financed at $r$, hold it to $T$ and deliver it: the
+profit is the forward minus the funding-only forward, even without lending the stocks (repo zero).
+
+\emph{Why it is not taken.} The trade keeps the stocks on the bank's balance sheet until $T$, and since Basel III /
+CRD IV that consumes capital (leverage ratio, risk-weighted assets) at a cost $c$. For the bank the true cost of
+carrying the basket is $r + c$ less the lending fee $f$, so the forward it can quote is
+\[
+  F = \big(S_0 - \mathrm{PV}(\text{div})\big)\,\frac{e^{-(f - c)\,T}}{P(0,T)}:
+\]
+the implied repo is $f - c$, negative when the balance-sheet cost exceeds the lending fee, as for the large stocks of
+an index, easy to borrow. It is the price of the balance sheet, not a free lunch.
+
+\emph{Who pays it.} Whoever wants long index exposure through forwards, futures or total return swaps instead of the
+stocks uses the dealer's balance sheet and pays for it: a higher forward, a positive TRS spread. The largest demand
+comes from issuers of structured products hedging their short forward exposure, which pushes the repo further down.
+\end{answer}
+
+\begin{question}{\Theory \diff{2}}{Dividend taxes and the implied repo}
+A stock yields 5\% in dividends, on which a withholding tax is paid. What does it do to the forward, and to the repo
+implied from it?
+\end{question}
+\begin{answer}
+\emph{The forward goes up, not down.} The forward is the price at which a seller hedges: he buys the stock, holds it to
+$T$ and keeps the dividends, which are subtracted, $F = (S_0 - \mathrm{PV}(\text{div received}))\,e^{-qT}/P(0,T)$.
+With a withholding tax $\tau$ he receives $(1 - \tau)\,D$, not $D$: less is subtracted, the forward is higher than
+with the gross dividends.
+
+\emph{Into the implied repo.} The repo is implied with the gross dividends (the forecasts are gross); the market
+prices the forward on the dividends the hedger really receives. The gap goes into the implied repo, about the tax rate
+times the dividend yield $d$:
+\[
+  q_{\text{implied}} \approx q_{\text{true}} - \tau\,d,
+\]
+$-0.75\%$ a year for $d = 5\%$ and $\tau = 15\%$, $-1.3\%$ with $\tau = 26\%$. High-yield stocks and indices show a
+more negative implied repo for this reason alone.
+
+\emph{Whose tax.} The tax of the marginal hedger, not yours: dealers and funds reclaim part of it under tax treaties or
+do not pay it, and around the ex-dates stocks are lent or sold to holders with a better treatment (dividend
+arbitrage), which also makes single-stock lending fees jump there. Desks often input the dividends net of the
+effective tax (a dividend tax factor), so that the implied repo left is only lending and balance sheet; with gross
+dividends the implied repo contains the tax as well.
+\end{answer}
+
+\begin{question}{\Theory \diff{3}}{Total return swaps, total return futures and the repo}
+What is an equity index total return swap? How is its spread set, and how does it relate to the implied repo? Does it
+matter whether it is written on a gross, a net or a price index? \nb{total\_return\_swap.ipynb},
+\nb{total\_return\_future.ipynb}
+\end{question}
+\begin{answer}
+\emph{The two legs.} The buyer receives the equity leg, the change of the index plus its dividends over each period
+(quarterly, on the futures expiries), and pays the funding leg, a reference rate (ESTR, or 3M Euribor) plus a
+spread $s$ fixed at inception, on a notional reset to the index level at each period. Eurex total return futures
+(TRF) are the listed version on the EURO STOXX 50: the SX5E plus its gross distributions (SX5EDD) against ESTR,
+quoted by the spread in basis points, quarterly expiries to about five years.
+
+\emph{The spread, item by item.} The seller hedges by buying the basket: financed at his own rate $r_f$, at a
+balance-sheet cost $c$, lent for a fee $f$, receiving the dividends net of his tax $\tau$, while the swap pays
+$\alpha D$ ($\alpha = 1$ on gross dividends, $1 - \tau_{\text{index}}$ on a net index). His break-even spread, with $d$
+the dividend yield:
+\[
+  s = (r_f - r_{\text{ref}}) + c - f + \big(\alpha - (1 - \tau)\big)\,d,
+\]
+funding difference, balance sheet, lending, dividend tax. The repo implied by the forward (OIS curve, dividends
+$\alpha D$) holds the same items with the opposite sign, so with a reference rate on OIS
+\[
+  s \approx -q_{\text{implied}},
+\]
+and with Euribor the Euribor--ESTR basis on top. The relation holds when both use the same dividends and the same
+rate.
+
+\emph{Gross, net, price index.}
+\begin{itemize}[nosep]
+  \item gross dividends (a gross return index, or the price index plus gross distributions as in the TRF): the seller
+        pays gross and receives net, the spread includes $\tau d$, higher; the repo implied with gross dividends is
+        more negative, consistently;
+  \item a net return index (dividends reinvested net of a standard tax): when that tax is about the hedger's, the tax
+        term cancels and the spread is funding, balance sheet and lending only, lower;
+  \item a total return index against the price index plus dividends paid in cash: the dividends are reinvested daily
+        in the index instead of paid at the end of the period, a second-order difference; gross against net matters
+        much more.
+\end{itemize}
+
+\emph{Forward repo.} Selling the 5-year TRF and buying the 1-year one in the same size sells the implied repo for four
+years starting in one year: index, dividends and funding cancel over the first year.
+\end{answer}
+
+\begin{question}{\Theory \diff{2}}{Autocallable issuers, dividends and repo}
+A bank issues autocallables on the EURO STOXX 50. Which way is it exposed to the forward, the dividends and the repo,
+and how does it hedge them?
+\end{question}
+\begin{answer}
+The issuer is on the other side of the investor: long the capital-protection put the investor sells, and paying the
+coupons and the early redemption, which become more likely when the index rises. A higher forward makes the put worth
+less and the coupons and the call more likely: the issuer loses, it is \emph{short the forward}. Hence:
+\begin{itemize}[nosep]
+  \item \emph{dividends}: lower dividends raise the forward, the issuer loses; it is long dividends, and hedges them
+        with dividend futures;
+  \item \emph{repo}: a lower (more negative) repo raises the forward, the issuer loses; it is long repo, and hedges it
+        with total return swaps or futures, which carry it to long maturities.
+\end{itemize}
+To hedge the delta the issuer buys index exposure; through futures or swaps it pays the negative implied repo of those
+instruments, a cost of the hedge, and that demand from structured-product desks is one reason why the index repo is
+negative.
+\end{answer}
+
+\begin{question}{\Theory \diff{2}}{Dividend futures}
+What is an index dividend future? What does its price tell, and how is it used in the forward and in the implied
+repo?
+\end{question}
+\begin{answer}
+\emph{The contract.} It settles on the dividends paid by the stocks of the index with ex-date in one year, in index
+points: each dividend times the number of shares of the stock in the index, divided by the index divisor, i.e.\ the
+drop of the index that the dividend causes at its ex-date. On the EURO STOXX 50 (Eurex): one contract per year,
+expiring in December and covering the ex-dates from the previous December expiry to this one, gross regular cash
+dividends, EUR 100 per index point, listed to about ten years. Daily margined: a long position bought at $D^{\text{traded}}$
+gains $100\,(D^{\text{settle}} - D^{\text{traded}})$ in total, paid day by day.
+
+\emph{The price.} The price $D_y$ of the contract of year $y$ is the risk-neutral expectation of the dividends of that
+year, not discounted (a futures price; the convexity correction is small). It is the market input for the dividends:
+the points of each year are spread over the expected ex-dates of the year (for the EURO STOXX 50 mostly in April and
+May) and enter the forward as
+\[
+  F(T) = \frac{S_0\,e^{-q T} - \sum_{t_i \le T} D_i\,P(0,t_i)}{P(0,T)} ,
+\]
+$D_i$ the dividends at the ex-dates $t_i$, $q$ the repo (continuous).
+
+\emph{What it separates.} The options and the index futures give one number per maturity, the forward, in which
+dividends and repo sit together. With the dividends taken from the dividend futures, the forward gives the repo alone:
+an implied repo measured against the dividends of the market, not against analysts' projections.
+
+\emph{Term structure.} The near contracts are close to the declared and forecast dividends. The long ones trade below
+the projections: structured-product issuers are long dividends and sell them to hedge (next question), and the buyers
+ask a premium for the risk of dividend cuts, which come in crises when the market falls (2008--2009, 2020). A
+projection that grows the dividends at a constant yield is therefore above the market on the long end.
+\end{answer}
+
+\begin{question}{\Theory \diff{2}}{Hedging dividend risk}
+A book of options and structured products depends on the dividends of its underlyings. How is this exposure measured,
+which positions are long or short dividends, why does the delta hedge with the stock not cover it, and how is it
+hedged?
+\end{question}
+\begin{answer}
+\emph{Measuring it.} A dividend $D_i$ with ex-date $t_i$ lowers every forward of maturity $T > t_i$ by
+$D_i\,P(0,t_i)/P(0,T)$. A position with delta $\Delta$ to the spot on maturities after $t_i$ therefore has
+\[
+  \frac{\partial V}{\partial D_i} = -\Delta\,P(0,t_i).
+\]
+Desks add these sensitivities by year of the ex-dates (dividend exposure 2027, 2028, \dots), in currency per index
+point of dividends of the year, the unit of the dividend futures.
+
+\emph{Who is long, who is short.}
+\begin{itemize}[nosep]
+  \item long a forward, a future or a call (positive delta): short dividends, higher dividends lower the forward;
+  \item long a put (negative delta): long dividends;
+  \item the issuer of autocallables and capital-protected notes (long the put the investor sells): long dividends on
+        the long maturities of its products;
+  \item a holder of the stock: neutral, the price drops by the dividend at the ex-date and the dividend is received.
+\end{itemize}
+
+\emph{Why the stock does not hedge it.} For the last reason above: the shares of the delta hedge are insensitive to
+the dividend, while the option is not, so the exposure stays open. Hedging the delta with the future of the same
+expiry instead closes it: the future moves with the dividends as the forward of the option does (and with the repo).
+The listed index futures are liquid to about one or two years.
+
+\emph{Instruments.} For longer maturities and by year:
+\begin{itemize}[nosep]
+  \item dividend futures (previous question): on the main indices, one per year to about ten years; number of
+        contracts of year $y$ = exposure of year $y$ (currency per index point) / multiplier;
+  \item dividend swaps (OTC): fixed amount against the dividends realised in a period, the same payoff on any
+        underlying, basket or period;
+  \item single-stock dividend futures, for the large names.
+\end{itemize}
+
+\emph{What remains.} The basis between a book on single stocks or baskets and a hedge on the index; gross dividends in
+the hedge against net ones in the products (withholding tax); an ex-date that moves across the year end, and so from one
+contract to the next; the cost of the hedge, since issuers sell the long contracts below the projections (previous
+question). The exposure also moves with the spot, since it is minus the delta: when the market falls the put's delta
+grows in size, the book becomes longer dividends just when dividends are cut, and the hedge has to be increased.
+\end{answer}
+
+\begin{question}{\Theory \diff{2}}{A dividend revision on a delta-hedged call}
+You are long a 1-year call struck at 100 on a stock at 100, delta-hedged with shares. The dividend expected in six
+months is revised from 3 to 4, and the share price does not move. What happens to the call and to the hedge? How
+would you have hedged this risk?
+\end{question}
+\begin{answer}
+Rates at zero for simplicity (no discounting), volatility 20\%.
+
+\emph{Before.} Forward $F = 100 - 3 = 97$. The call's delta is about $0.48$: the hedge is short $0.48$ shares.
+
+\emph{The revision.} The forward falls to $F = 100 - 4 = 96$. The call loses about delta times the change of the
+forward:
+\[
+  \Delta C \approx 0.48 \times (96 - 97) = -0.48 .
+\]
+\emph{The hedge.} The shares do not move today, so the short shares gain nothing. Nor do they at the ex-date: the
+share drops by the dividend, a gain of $0.48 \times 4$ on the short position, and the short seller pays the dividend
+to the lender of the shares, $0.48 \times 4$. The two cancel whatever the dividend: shares are not sensitive to the
+dividend, the call is ($\partial C/\partial D = -\Delta\,P(0,t_{\text{ex}})$). The loss of $0.48$ stays: the delta
+hedge does not cover it.
+
+\emph{Two equivalent hedges.}
+\begin{itemize}[nosep]
+  \item \emph{Delta-hedge with the 1-year future instead of the shares}: short $0.48$ futures. The futures price is the
+        forward, it falls from 97 to 96: a gain of $0.48 \times 1 = +0.48$, which offsets the call. The future moves
+        with the dividends (and the repo) exactly as the forward of the option does.
+  \item \emph{Keep the shares and buy the dividend} with a dividend future or swap: receive the realised dividend, pay
+        the price fixed today, 3. Quantity: delta $\times\,P(0,t_{\text{ex}}) = 0.48$. When the dividend is revised to
+        4 the position is worth $0.48 \times (4 - 3) = +0.48$.
+\end{itemize}
+
+\emph{Remarks.} The quantity follows the delta: if the share rises and the delta goes to $0.6$, the call is short
+$0.6$ of dividend and the hedge is raised to $0.6$, rebalanced with the delta hedge. ``Share price unchanged'' is a
+simplification: an announcement can move the share (good or bad news); that move is covered by the delta. What the
+delta does not cover is the part that goes only through the forward, the expected dividend itself.
 \end{answer}
 
 \begin{question}{\Theory \Practice \diff{2}}{Conversion and reversal}
@@ -109,42 +421,6 @@ Long call and short put with the same strike and expiry pay $S_T - K$: a forward
 $P(0,T)(F - K)$ today. Adding a zero-coupon bond paying $K$ gives a synthetic stock (without dividends and repo,
 which are in $F$). The synthetic short (long put, short call) avoids borrowing the stock: no locate, no recall risk.
 It is not free: the borrow cost is priced into the options through the forward (puts dearer, calls cheaper).
-\end{answer}
-
-\begin{question}{\Theory \Practice \diff{2}}{Box spread}
-What does a box spread pay, what is it worth, and what is it used for? Does it still work with American options?
-\nb{collar\_and\_implied\_forward.ipynb}
-\end{question}
-\begin{answer}
-Long call $K_1$, short call $K_2$, long put $K_2$, short put $K_1$ (a bull call spread plus a bear put spread) pays
-$K_2 - K_1$ at $T$ in every state: it is a zero-coupon bond, worth $(K_2 - K_1)\,P(0,T)$, independent of spot,
-dividends, repo and vol. Box quotes give the rate implied in the option market, $r = -\ln(\text{box}/(K_2 - K_1))/T$
-(a financing trade: a short box borrows at that rate). With American options the short legs can be exercised early,
-so the box is no longer riskless and its price is not the discounted strike difference. In the notebook (TICKER1, 1Y,
-$K_1 = 90\%$, $K_2 = 110\%$ of spot): European box $46.753 = (K_2 - K_1)P(0,T)$, implied rate $2.2434\%$ = the curve's
-zero rate; the American box costs $47.478$.
-\end{answer}
-
-\begin{question}{\Theory \Practice \diff{1}}{A call and a put with the same strike}
-Why do a call and a put with the same strike and expiry have the same gamma and the same vega? Why is
-$\Delta_C - \Delta_P$ not exactly 1?
-\nb{collar\_and\_implied\_forward.ipynb}
-\end{question}
-\begin{answer}
-Differentiate parity, $C - P = P(0,T)(F - K)$: the right side does not depend on the vol and is linear in the spot,
-so vegas and gammas are equal and $\Delta_C - \Delta_P = P(0,T)\,\partial F/\partial S = e^{-q T}$ ($q$ the repo, or repo
-plus dividend yield; cash dividends do not scale with the spot). In the notebook (TICKER1, 1Y, strike at the forward,
-AAD): gamma $0.005788$ and vega $0.8959$ for both, $\Delta_C - \Delta_P = 0.999540 = e^{-0.046\% \cdot 1}$.
-\end{answer}
-
-\begin{question}{\Theory \diff{1}}{Which is dearer, the call or the put struck at spot?}
-For the same expiry, is a call struck at today's spot worth more or less than the put?
-\end{question}
-\begin{answer}
-$C(S_0) - P(S_0) = P(0,T)\,(F - S_0)$: the call is dearer when the forward is above the spot (rates above dividends
-and repo), the put when dividends push the forward below it. On TICKER1 the 1Y forward is $232.26$ against a spot of
-$239.07$: the put struck at spot is worth $6.66$ more than the call. The options at the money for the distribution
-are struck at $F$ (see \emph{Where is at-the-money?}).
 \end{answer}
 
 \begin{question}{\Theory \diff{1}}{The value of a forward contract during its life}
@@ -178,21 +454,6 @@ priced the old one, so it gains, and a reversal loses. That is why desks mark di
 dividend futures.
 \end{answer}
 
-\begin{question}{\Theory \Practice \diff{2}}{Early exercise of an American call and dividends}
-Is it ever optimal to exercise an American call early? On a stock without dividends? And just before an ex-dividend
-date?
-\nb{collar\_and\_implied\_forward.ipynb}
-\end{question}
-\begin{answer}
-Without dividends, never: $C_A \ge C_E \ge S - K\,P(0,T) > S - K$, alive the call is worth more than exercised (the upper
-parity bound). With a dividend $D$ at $t_d$, just before the ex-date the holder compares $S - K$ with the call on the
-stock after the drop $S - D$ (no dividends left, so worth the European call). Exercise pays when $D$ exceeds the interest
-saved on the strike plus the time value given up; necessary condition $D > K\,(1 - P(t_d, T))$. Deep in the money calls
-are exercised first. In the notebook (spot 120, three months left, 3\% rate, 25\% vol): with $D = 2$ the 80 and 100
-calls are exercised (keeping them is worth 38.60 and 19.26), the 110 call is not (11.12 against 10); with $D = 0.5$,
-below $K(1 - P) \approx 0.6$--$0.8$, none is.
-\end{answer}
-
 \begin{question}{\Theory \diff{2}}{Covered interest parity and the cross-currency basis}
 How is an FX forward priced? Why do market FX forwards not match the parity computed from the two OIS curves?
 \end{question}
@@ -216,16 +477,6 @@ $\partial F/\partial D_i = -P(0,p_i)\,e^{-q_r T}/P(0,T)$ ($p_i$ payment date) fo
 the pillars around $T$ (through
 $P(0,T)$) and around the payment dates of the dividends in the horizon (through their PV) move the forward: with linear
 interpolation a rate depends on its two neighbouring pillars only.
-\end{answer}
-
-\begin{question}{\Theory \diff{1}}{Where is at-the-money?}
-Why is the at-the-money vol of a maturity read at $K = F(T)$ rather than at $K = S_0$?
-\nb{equity\_underlying.ipynb}
-\end{question}
-\begin{answer}
-The option that is at the money for the risk-neutral distribution is the one struck at the forward (the mean of
-$S_T$): its call and put have the same value. With dividends and rates $F(T)$ can be far from $S_0$ (TICKER1: 14\%
-below at 5Y), so on a skewed smile $\sigma(F)$ and $\sigma(S_0)$ differ (here by up to 0.9 vol points).
 \end{answer}
 
 \begin{question}{\Theory \diff{2}}{Discrete vs continuous dividends}
@@ -278,31 +529,74 @@ holds the yield (sticky yield, $\Delta_{\text{disc}}(S_0-\mathrm{PV})/S_0$). A b
 cash amounts stay fixed: it gives the discrete (sticky cash) delta. Same price, two conventions.
 \end{answer}
 
-\begin{question}{\Theory \diff{2}}{Early exercise and the dividend model}
-In the escrowed model the American call is worth the European one; with the equivalent yield it has a premium. Which
-is right for a stock paying a cash dividend?
-\nb{dividends.ipynb}
-\end{question}
-\begin{answer}
-Neither exactly. A call is exercised early only just before an ex-date, to capture the dividend. The escrowed model
-has carry $r - q_{\text{repo}} \ge 0$ and no drop at all, so it never exercises; the yield spreads the dividend over
-time and exercises at the wrong moments. The real premium needs the cash drop in the dynamics (tree or PDE with jumps
-of the stock at the ex-dates). For puts it is the opposite: the escrowed model has the premium (carry $\approx r$), the
-yield model almost none.
-\end{answer}
-
-\begin{question}{\Practice \diff{2}}{Checking an American approximation}
-How do you check the Bjerksund--Stensland price of \texttt{BlackScholesPricer} on American options?
-\end{question}
-\begin{answer}
-Against a binomial tree (CRR, a few thousand steps) on the same inputs read from the priced product:
-\texttt{spot\_net}, \texttt{risk\_free\_rate}, \texttt{volatility}, \texttt{time\_to\_maturity} and the carry
-$q = r - \ln(F/S_{\text{net}})/T$ from \texttt{forward}. The approximation is a lower bound within about 1\%; the
-check found a wrong trigger price in the implementation (early-exercise premium 3--4 times too small).
-\end{answer}
-
 % ─────────────────────────────────────────────────────────────────────────────
 \subsection{Options and Black--Scholes}
+
+\begin{question}{\Theory \diff{1}}{Put--call parity with dividends}
+Write put--call parity for an underlying paying discrete dividends. Then write it in terms of the forward $F(T)$.
+\end{question}
+\begin{answer}
+A long call and a short put with the same strike $K$ and expiry $T$ pay $\max(S_T - K, 0) - \max(K - S_T, 0) = S_T - K$
+at $T$, whatever $S_T$: the same as buying the stock forward at $K$. Its value today is the stock without the
+dividends paid before $T$ (they go to the holder of the stock, not to the forward buyer), minus $K$ paid at $T$:
+\[
+  C - P = S_0 - \mathrm{PV}(\text{div}) - K\,P(0,T).
+\]
+\emph{In terms of the forward.} The forward price is the strike that makes that contract worth zero today:
+$F(T) = (S_0 - \mathrm{PV}(\text{div}))/P(0,T)$ (with a repo $q$, a factor $e^{-qT}$ more on the stock). So
+$S_0 - \mathrm{PV}(\text{div}) = P(0,T)\,F(T)$, and parity becomes
+\[
+  C - P = P(0,T)\,\big(F(T) - K\big):
+\]
+the difference of the call and the put is the discounted distance of the forward from the strike. In this form it
+holds whatever the dividends and the repo, which all sit inside $F(T)$.
+\end{answer}
+
+\begin{question}{\Theory \Practice \diff{1}}{A call and a put with the same strike}
+Why do a call and a put with the same strike and expiry have the same gamma and the same vega? Why is
+$\Delta_C - \Delta_P$ not exactly 1?
+\nb{collar\_and\_implied\_forward.ipynb}
+\end{question}
+\begin{answer}
+Differentiate parity, $C - P = P(0,T)(F - K)$: the right side does not depend on the vol and is linear in the spot,
+so vegas and gammas are equal and $\Delta_C - \Delta_P = P(0,T)\,\partial F/\partial S = e^{-q T}$ ($q$ the repo, or repo
+plus dividend yield; cash dividends do not scale with the spot). In the notebook (TICKER1, 1Y, strike at the forward,
+AAD): gamma $0.005788$ and vega $0.8959$ for both, $\Delta_C - \Delta_P = 0.999540 = e^{-0.046\% \cdot 1}$.
+\end{answer}
+
+\begin{question}{\Theory \diff{1}}{Which is dearer, the call or the put struck at spot?}
+For the same expiry, is a call struck at today's spot worth more or less than the put?
+\end{question}
+\begin{answer}
+$C(S_0) - P(S_0) = P(0,T)\,(F - S_0)$: the call is dearer when the forward is above the spot (rates above dividends
+and repo), the put when dividends push the forward below it. On TICKER1 the 1Y forward is $232.26$ against a spot of
+$239.07$: the put struck at spot is worth $6.66$ more than the call. The options at the money for the distribution
+are struck at $F$ (see \emph{Where is at-the-money?}).
+\end{answer}
+
+\begin{question}{\Theory \Practice \diff{2}}{Box spread}
+What does a box spread pay, what is it worth, and what is it used for? Does it still work with American options?
+\nb{collar\_and\_implied\_forward.ipynb}
+\end{question}
+\begin{answer}
+Long call $K_1$, short call $K_2$, long put $K_2$, short put $K_1$ (a bull call spread plus a bear put spread) pays
+$K_2 - K_1$ at $T$ in every state: it is a zero-coupon bond, worth $(K_2 - K_1)\,P(0,T)$, independent of spot,
+dividends, repo and vol. Box quotes give the rate implied in the option market, $r = -\ln(\text{box}/(K_2 - K_1))/T$
+(a financing trade: a short box borrows at that rate). With American options the short legs can be exercised early,
+so the box is no longer riskless and its price is not the discounted strike difference. In the notebook (TICKER1, 1Y,
+$K_1 = 90\%$, $K_2 = 110\%$ of spot): European box $46.753 = (K_2 - K_1)P(0,T)$, implied rate $2.2434\%$ = the curve's
+zero rate; the American box costs $47.478$.
+\end{answer}
+
+\begin{question}{\Theory \diff{1}}{Where is at-the-money?}
+Why is the at-the-money vol of a maturity read at $K = F(T)$ rather than at $K = S_0$?
+\nb{equity\_underlying.ipynb}
+\end{question}
+\begin{answer}
+The option that is at the money for the risk-neutral distribution is the one struck at the forward (the mean of
+$S_T$): its call and put have the same value. With dividends and rates $F(T)$ can be far from $S_0$ (TICKER1: 14\%
+below at 5Y), so on a skewed smile $\sigma(F)$ and $\sigma(S_0)$ differ (here by up to 0.9 vol points).
+\end{answer}
 
 \begin{question}{\Theory \diff{1}}{The Black--Scholes model}
 Define the Black--Scholes model for an equity, state its main assumptions and
@@ -445,6 +739,44 @@ Escrowed (carry $r - q_r > 0$): calls none, puts yes (1.4\% of the ATM put, more
 ($q_{\text{eff}} > r$): calls yes (2.6\% ATM, more ITM), puts almost none. The premium grows with $T$ and jumps at each
 ex-date that enters the option life (lower escrowed spot, higher equivalent yield). Below the exercise boundary the
 American put is worth $K - S$: delta $-1$.
+\end{answer}
+
+\begin{question}{\Theory \Practice \diff{2}}{Early exercise of an American call and dividends}
+Is it ever optimal to exercise an American call early? On a stock without dividends? And just before an ex-dividend
+date?
+\nb{collar\_and\_implied\_forward.ipynb}
+\end{question}
+\begin{answer}
+Without dividends, never: $C_A \ge C_E \ge S - K\,P(0,T) > S - K$, alive the call is worth more than exercised (the upper
+parity bound). With a dividend $D$ at $t_d$, just before the ex-date the holder compares $S - K$ with the call on the
+stock after the drop $S - D$ (no dividends left, so worth the European call). Exercise pays when $D$ exceeds the interest
+saved on the strike plus the time value given up; necessary condition $D > K\,(1 - P(t_d, T))$. Deep in the money calls
+are exercised first. In the notebook (spot 120, three months left, 3\% rate, 25\% vol): with $D = 2$ the 80 and 100
+calls are exercised (keeping them is worth 38.60 and 19.26), the 110 call is not (11.12 against 10); with $D = 0.5$,
+below $K(1 - P) \approx 0.6$--$0.8$, none is.
+\end{answer}
+
+\begin{question}{\Theory \diff{2}}{Early exercise and the dividend model}
+In the escrowed model the American call is worth the European one; with the equivalent yield it has a premium. Which
+is right for a stock paying a cash dividend?
+\nb{dividends.ipynb}
+\end{question}
+\begin{answer}
+Neither exactly. A call is exercised early only just before an ex-date, to capture the dividend. The escrowed model
+has carry $r - q_{\text{repo}} \ge 0$ and no drop at all, so it never exercises; the yield spreads the dividend over
+time and exercises at the wrong moments. The real premium needs the cash drop in the dynamics (tree or PDE with jumps
+of the stock at the ex-dates). For puts it is the opposite: the escrowed model has the premium (carry $\approx r$), the
+yield model almost none.
+\end{answer}
+
+\begin{question}{\Practice \diff{2}}{Checking an American approximation}
+How do you check the Bjerksund--Stensland price of \texttt{BlackScholesPricer} on American options?
+\end{question}
+\begin{answer}
+Against a binomial tree (CRR, a few thousand steps) on the same inputs read from the priced product:
+\texttt{spot\_net}, \texttt{risk\_free\_rate}, \texttt{volatility}, \texttt{time\_to\_maturity} and the carry
+$q = r - \ln(F/S_{\text{net}})/T$ from \texttt{forward}. The approximation is a lower bound within about 1\%; the
+check found a wrong trigger price in the implementation (early-exercise premium 3--4 times too small).
 \end{answer}
 
 \begin{question}{\Theory \diff{1}}{Is the delta the probability of exercise?}

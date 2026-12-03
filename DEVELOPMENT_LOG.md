@@ -788,3 +788,18 @@ Order of the refactor: 1. market & time handles → 2. equity (analytic) → 3. 
       start against end (AAPL 1Y: rms 2.7 -> 0.03 vol pts), §7 split (grid, wings with the junction and min g,
       guided expiries, between the expiries, beyond the last, the surface on any grid with `SmileSurface`); runs top
       to bottom in about 45 s. No separate implied-repo notebook: its §3 covers the forward and the repo step by step.
+- [x] **Total return swap and total return future** (`instruments/totalreturn.py`, `pricers/totalreturn.py`,
+      `PricerAssignment`). `TotalReturnSwap`: fixed units, notional reset each period, equity leg (price change +
+      dividends x `dividend_factor`) against funding (`funding_curve` + margin, ACT/360), side, initial level and
+      fixings for a struck swap. `TotalReturnSwapPricer`: deterministic on `Equity.forward` (value of S_t paid at t_i
+      = F(t) P(0, t_i)), legs, annuity, fair spread, AAD greeks. `TotalReturnFuture` / `TotalReturnFuturePricer`
+      (Eurex TRF): fair spread (F + D - S (1 + L tau)) / (S tau), position value M S tau (s* - s) undiscounted.
+      Tests (`test_total_return.py`): fair spread = closed form on one curve (1e-8), about -repo; zero at the fair
+      spread, payer = -receiver; gross dividends within 1.5 bp, net (85%) lower by 15% of the yield; struck swap on its
+      fixing (closed form of the change); future = one-period swap discounted (1e-9); greeks vs bumps (1e-5).
+      Notebooks `total_return_swap.ipynb` (legs by hand = pricer, fair spread about 0.93 x -repo with a 5% yield,
+      net -77.7 bp vs -76.3 expected, 6M funding lower by the basis 33.8 bp, greeks, struck swap) and
+      `total_return_future.ipynb` (spreads to 5 years, the repo implied back by inversion exactly, -0.8% at every
+      expiry, the dividends' interest in the spread, value of a position, future = swap undiscounted, forward repo,
+      the repo hedge of an autocallable: issuer long 86 per bp, 137 futures). Models and Pricing, Architecture,
+      exercises linked.

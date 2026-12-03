@@ -199,3 +199,36 @@ an autocall paid on a date ends the funding there (the period ending on it is pa
 same paths and smoothed indicators as the coupons, so delta, vega and skew include the termination of the funding;
 without an autocall the leg is the floating leg of a swap. A period already started takes the forward from today
 (no rate fixings in the market yet).
+
+\subsection{Total return swap and total return future}\label{sec:mp-total-return}
+\emph{Total return swap.} On a fixed number $M$ of units of an underlying (index baskets), over periods
+$[t_{i-1}, t_i]$ paid at $t_i$, the receiver gets the equity leg and pays the funding leg:
+\[
+  M\,\big(S_{t_i} - S_{t_{i-1}} + \alpha \textstyle\sum D\big), \qquad M\,S_{t_{i-1}}\,(L_i + s)\,\tau_i,
+\]
+the dividends $D$ with ex-date in the period ($\alpha = 1$: gross, below 1: net of a withholding tax), $L_i$ the
+funding rate over the period (an overnight rate compounded or an Ibor rate), $s$ the spread, $\tau_i$ ACT/360. The
+notional $M S_{t_{i-1}}$ resets to the level at each period. Rates deterministic and payoffs linear in $S$: the value
+today of $S_t$ paid at $t_i$ is $F(t)\,P(0, t_i)$ (the fixing when $t$ is past), so
+\[
+  V = M \sum_i P(0, t_i)\Big[F(t_i) - F(t_{i-1}) + \alpha \textstyle\sum D - F(t_{i-1})\,(L_i + s)\,\tau_i\Big],
+\]
+$L_i$ the forward of the funding curve, from today for the current period (no rate fixings in the market). The fair
+spread makes $V = 0$: on one curve without dividends the legs telescope and
+$s^* = S\,(e^{-qT} - 1) / \sum_i F(t_{i-1})\,\tau_i\,P(0,t_i) \approx -q$, minus the repo. With discrete dividends the
+repo acts on $S - \mathrm{PV}(\text{div})$ and the spread on the whole notional ($s^* \approx -q\,(S -
+\mathrm{PV})/S$), and each dividend is paid at the end of its period without the interest from its ex-date; net
+dividends ($\alpha < 1$) lower the spread by about $(1 - \alpha)$ times the dividend yield; an Ibor funding lowers it
+by the Ibor--overnight basis.
+
+\emph{Total return future} (Eurex TRF): one period from today to the expiry $T$, the index plus its gross
+distributions against the overnight rate compounded, quoted by the spread (basis points a year, ACT/360), daily
+margined (not discounted):
+\[
+  s^* = \frac{F(T) + \sum D - S\,(1 + L\,\tau)}{S\,\tau}, \qquad V = M\,S\,\tau\,(s^* - s),
+\]
+$1 + L\tau = 1/P_{\mathrm{ON}}(T)$. It equals the one-period swap funded on the overnight rate, undiscounted. The
+distributions are paid at the expiry without interest, so beyond the first dividend the spread is not $-q$ alone: it
+also carries the interest on the dividends from their ex-dates to the expiry (about $-7$ bp a year at one year with a
+5\% yield and 2.4\% rates). The repo implied by a quoted spread is the one that gives it back through the formula
+(an inversion), not minus the spread.

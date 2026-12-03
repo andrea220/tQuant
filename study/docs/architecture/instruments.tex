@@ -114,6 +114,12 @@ Instrument & Module & Content \\
   of the index curve in the payment currency), \code{funding\_margin} (bp), \code{funding\_day\_count} (ACT/360); the
   periods \code{funding\_start\_dates} / \code{funding\_end\_dates} / \code{funding\_payment\_dates} /
   \code{funding\_accruals}, from the strike date to each coupon payment date \\
+\code{TotalReturnSwap} & \code{totalreturn.py} & \code{units} of an underlying, periods from \code{start\_date} to
+  each of \code{reset\_dates} (\code{period\_starts} / \code{period\_ends} / \code{payment\_dates} /
+  \code{accruals}), \code{funding\_curve} + \code{funding\_margin} (bp), \code{dividend\_factor}, \code{side},
+  \code{initial\_level} and \code{fixings} for a struck swap \\
+\code{TotalReturnFuture} & \code{totalreturn.py} & Eurex TRF: \code{expiry}, \code{contracts}, \code{traded\_spread}
+  (bp), \code{multiplier} (10), overnight \code{funding\_curve} \\
 \bottomrule
 \end{tabular}
 \end{center}

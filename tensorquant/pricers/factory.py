@@ -23,6 +23,9 @@ from .capfloor import CapFloorPricer
 from ..instruments.swaption import Swaption
 from .swaption import SwaptionPricer
 
+from ..instruments.totalreturn import TotalReturnFuture, TotalReturnSwap
+from .totalreturn import TotalReturnFuturePricer, TotalReturnSwapPricer
+
 
 class PricerAssignment:
     """Default pricer for a product type."""
@@ -38,6 +41,8 @@ class PricerAssignment:
         (CapFloor, CapFloorPricer),
         (Collar, CapFloorPricer),
         (Swaption, SwaptionPricer),
+        (TotalReturnSwap, TotalReturnSwapPricer),
+        (TotalReturnFuture, TotalReturnFuturePricer),
     )
 
     @staticmethod
@@ -45,7 +50,8 @@ class PricerAssignment:
         """Return a new default pricer for *product* (``isinstance``, so subclasses are covered).
 
         Args:
-            product (Product): Deposit, Ois, Fra, Swap, VanillaOption, DigitalOption, BarrierOption, CapFloor, Collar or Swaption.
+            product (Product): Deposit, Ois, Fra, Swap, VanillaOption, DigitalOption, BarrierOption, CapFloor, Collar,
+                Swaption, TotalReturnSwap or TotalReturnFuture.
 
         Returns:
             Pricer: ``DepositPricer``, ``OisPricer``, ``FraPricer``, ``SwapPricer`` or

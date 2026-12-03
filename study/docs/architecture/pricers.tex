@@ -154,6 +154,14 @@ rejected). \code{Pricer.price(..., price\_currency=)}: the price (and \code{prod
 the payment currency at \code{get\_fx\_spot} inside the tape (delta to the FX spot by AAD);
 \code{product.price\_currency}.
 
+\paragraph{\code{TotalReturnSwapPricer}, \code{TotalReturnFuturePricer} (\code{totalreturn.py}).} Deterministic,
+on \code{Equity.forward} (spot, repo, dividends), the default curve of the currency (discount) and
+\code{get\_ir\_curve(ccy, funding\_curve)} (funding); past levels from the trade (\code{initial\_level},
+\code{fixings}), the market's fixings or the spot today. After pricing: \code{equity\_leg\_pv},
+\code{funding\_leg\_pv}, \code{annuity}, \code{fair\_spread} (bp) for the swap; \code{fair\_spread},
+\code{notional} for the future. Both in \code{PricerAssignment}. \nb{total\_return\_swap.ipynb},
+\nb{total\_return\_future.ipynb}
+
 \paragraph{\code{AutocallableSwapPricer} (\code{montecarlo.py}).} Subclass of \code{AutocallableMCPricer} for an
 \code{AutocallableSwap} (which \code{AutocallableMCPricer} refuses): \code{\_payoff} records the alive indicator after
 each autocall payment date (\code{\_survival}), \code{\_funding} weights each funding period by it at the period start,

@@ -9,3 +9,4 @@ from .capfloor import *
 from .swaption import *
 from .digital import *
 from .barrier import *
+from .totalreturn import *
