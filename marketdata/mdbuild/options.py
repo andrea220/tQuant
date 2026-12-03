@@ -281,7 +281,8 @@ def equity_option_quotes(source, equities, spots: dict, currencies: dict, divide
                          history: Optional[pd.DataFrame]) -> pd.DataFrame:
     """``eq_option_quotes.csv`` for the equities of the universe (``settings``: the ``options`` block)."""
     frames = []
-    for inst in equities:
+    for n, inst in enumerate(equities, 1):
+        print(f"step: option quotes of {inst.bbg} ({n}/{len(equities)})", flush=True)
         chain = load_chain(source, inst.bbg, inst.code, cache_dir, today, settings)
         if chain.empty:
             continue

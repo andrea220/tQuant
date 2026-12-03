@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import socket  # noqa: E402
-from tqstudio.views.universe import (DownloadRuns, add_ticker, allowed_client, app_settings,  # noqa: E402
+from tqstudio.views.universe import (DownloadRuns, add_ticker, download_stages, allowed_client, app_settings,  # noqa: E402
                                      bloomberg_endpoint, bloomberg_reachable, read_universe, remove_ticker,
                                      last_downloads, resolve_python, server_authorized, set_active,
                                      universe_view)
@@ -307,6 +307,35 @@ class TestDownloadRuns(unittest.TestCase):
         self.wait(failed)
         time.sleep(0.2)
         self.assertEqual(len(seen), 1)
+
+    def test_stages(self):
+        """The stages of the popup read from the output: the running one, done ones, the failed one, skipped ones
+        after a success without them, the calibration start last."""
+        log = ["step: spots and dividends", "step: option quotes of SX5E Index (1/3)"]
+        states = lambda st: [(s["key"], s["state"]) for s in st]
+        self.assertEqual(states(download_stages(log, True, None, calibrate=True)),
+                         [("download", "running"), ("curves", "pending"), ("vols", "pending"),
+                          ("calibration", "pending")])
+        log += ["snapshot -> live/20261203/1640", "step: bootstrapping the curves", "curves bootstrapped in 3s: x"]
+        self.assertEqual(states(download_stages(log + ["step: vol surfaces, repo and dividends"], True, None)),
+                         [("download", "done"), ("curves", "done"), ("vols", "running")])
+        self.assertEqual(states(download_stages(log + ["step: vol surfaces, repo and dividends"], False, 1)),
+                         [("download", "done"), ("curves", "done"), ("vols", "failed")])
+        self.assertEqual(states(download_stages(["ConnectionError"], False, 1)),
+                         [("download", "failed"), ("curves", "pending"), ("vols", "pending")])
+        done = download_stages(log + ["equity vols built in 40s: eq_vol.csv"], False, 0, True, "calibration started")
+        self.assertEqual(states(done), [("download", "done"), ("curves", "done"), ("vols", "done"),
+                                        ("calibration", "done")])
+        self.assertEqual(states(download_stages(["snapshot -> x"], False, 0))[1:], [("curves", "skipped"),
+                                                                                    ("vols", "skipped")])
+
+    def test_run_reports_stages(self):
+        code = "print('step: spots and dividends'); print('snapshot -> live/20261116/1000')"
+        runs = DownloadRuns(cwd=Path(tempfile.gettempdir()), command=[sys.executable, "-c", code])
+        runs.start()
+        status = self.wait(runs)
+        self.assertEqual(status["activity"], "spots and dividends")
+        self.assertEqual(status["stages"][0]["state"], "done")
 
     def test_one_at_a_time_and_failure(self):
         runs = DownloadRuns(cwd=Path(tempfile.gettempdir()),

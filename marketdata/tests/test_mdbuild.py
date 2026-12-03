@@ -16,8 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mdbuild.history import (correlations, equity_fixings, historical_fx_vols, nearest_correlation, read_history,  # noqa: E402
                             rolling_correlations,
                              update_history)
-from mdbuild.snapshot import build_tables, curve_quotes, run             # noqa: E402
-from mdbuild.universe import (Curve, convert_universe, instrument, load_curves, load_implied_spot,  # noqa: E402
+from mdbuild.snapshot import build_tables, curve_quotes, dividend_futures, run             # noqa: E402
+from mdbuild.universe import (Curve, convert_universe, instrument, load_curves, load_dividend_futures,  # noqa: E402
+                              load_implied_spot,
                               load_option_roots, load_universe, parse, read_entries, write_entries)
 
 TODAY = date(2026, 11, 12)
@@ -316,6 +317,46 @@ class TestIndexDividends(unittest.TestCase):
                                        "END_DATE_OVERRIDE": "20330124"})
 
 
+class FuturesSource:
+    """A dividend futures chain: quarterly and December contracts, one expired, the paid dividends index."""
+
+    def bulk(self, ticker, field):
+        assert (ticker, field) == ("DEDZ8 Index", "FUT_CHAIN")
+        return pd.DataFrame({"Security Description": ["DEDZ5 Index", "DEDZ6 Index", "DEDH7 Index", "DEDZ7 Index",
+                                                      "DEDZ8 Index"]})
+
+    def reference(self, tickers, fields):
+        if tickers == ["SX5ED Index"]:
+            return pd.DataFrame({"PX_LAST": [174.58]}, index=tickers)
+        data = {"DEDZ5 Index": ["2025-12-19", 160.0, 160.2, 160.1, 0.0, 100.0],
+                "DEDZ6 Index": ["2026-12-18", 174.9, 175.0, 175.0, 182317.0, 100.0],
+                "DEDH7 Index": ["2027-03-19", 17.6, 18.9, 18.4, 1.0, 100.0],
+                "DEDZ7 Index": ["2027-12-17", 188.5, 188.6, 188.7, 138400.0, 100.0],
+                "DEDZ8 Index": ["2028-12-15", np.nan, np.nan, 199.8, 110298.0, 100.0]}
+        return pd.DataFrame({t: data[t] for t in tickers}, index=fields).T
+
+
+class TestDividendFutures(unittest.TestCase):
+    def test_december_contracts_and_periods(self):
+        """December contracts after today only, each on the year from the previous December expiry (third Friday);
+        the paid dividends on the current period only; prices as downloaded."""
+        rows = dividend_futures(FuturesSource(), "SX5E", "EUR", "DEDZ8 Index", "SX5ED Index", TODAY)
+        self.assertEqual([r["contract"] for r in rows], ["DEDZ6 Index", "DEDZ7 Index", "DEDZ8 Index"])
+        self.assertEqual([(r["period_start"], r["period_end"]) for r in rows],
+                         [("2025-12-19", "2026-12-18"), ("2026-12-18", "2027-12-17"), ("2027-12-17", "2028-12-15")])
+        self.assertEqual([r["realized"] for r in rows], [174.58, None, None])
+        self.assertEqual((rows[2]["bid"], rows[2]["settle"], rows[2]["multiplier"]), (None, 199.8, 100.0))
+
+    def test_universe_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "universe.yaml"
+            write_entries(path, [{"ticker": "SX5E Index", "active": True, "equity_index": True,
+                                  "dividend_futures": {"chain": "DEDZ8  Index", "realized": "SX5ED Index"}},
+                                 {"ticker": "ENI IM Equity", "active": True}], [])
+            self.assertEqual(load_dividend_futures(path),
+                             {"SX5E Index": {"chain": "DEDZ8 Index", "realized": "SX5ED Index"}})
+
+
 class TestSnapshot(unittest.TestCase):
     def test_tables_in_the_market_layout(self):
         src = FakeSource()
@@ -330,6 +371,8 @@ class TestSnapshot(unittest.TestCase):
         self.assertEqual(div["ex_date"].tolist(), ["2026-12-09", "2027-03-22"])
         self.assertEqual(div["amount"].tolist(), [0.52, 0.28])
         self.assertEqual(div["pay_date"].tolist(), ["2026-12-11", "2027-03-22"])      # projections: pay = ex
+        paid = tables["eq_dividends_history.csv"]                     # paid in the last 400 days, cash only
+        self.assertEqual(paid[["ex_date", "pay_date", "amount"]].values.tolist(), [["2026-05-18", "2026-05-20", 0.19]])
         fx = tables["fx_spot.csv"].iloc[0]
         self.assertEqual((fx.base, fx.quote, fx.spot), ("EUR", "USD", 1.1092))
         fix = tables["ir_fixings.csv"].iloc[0]
@@ -346,7 +389,8 @@ class TestSnapshot(unittest.TestCase):
                          [Curve("EUR", "ESTR", "YCSW0514 Index")])
             self.assertEqual(folder, Path(tmp) / "live" / "20261112" / "1730")
             self.assertEqual(sorted(p.name for p in folder.iterdir()),
-                             ["correlations.csv", "eq_dividends.csv", "eq_fixings.csv", "eq_spot.csv", "fx_spot.csv", "fx_vol.csv",
+                             ["correlations.csv", "eq_dividends.csv", "eq_dividends_history.csv", "eq_fixings.csv",
+                              "eq_spot.csv", "fx_spot.csv", "fx_vol.csv",
                               "ir_fixings.csv",
                               "ir_quotes.csv", "snapshot_info.json"])
             self.assertTrue((Path(tmp) / "history" / "prices.parquet").is_file())

@@ -32,7 +32,7 @@ from pathlib import Path
 import yaml
 
 KINDS = {"Equity": "equity", "Curncy": "fx", "Index": "fixing"}
-ATTRIBUTES = ("equity_index", "implied_spot", "option_root", "models")      # optional keys of an instrument
+ATTRIBUTES = ("equity_index", "implied_spot", "option_root", "dividend_futures", "models")   # optional keys
 
 
 @dataclass(frozen=True)
@@ -205,6 +205,18 @@ def load_option_roots(path: Path) -> dict:
     return {e["ticker"]: str(e["option_root"]).strip() for e in read_entries(path)[0] if e.get("option_root")}
 
 
+def load_dividend_futures(path: Path) -> dict:
+    """Equity index -> ``{"chain": <a futures ticker of the chain>, "realized": <index of the dividends paid in the
+    current period>}`` of its listed annual dividend futures."""
+    out = {}
+    for e in read_entries(path)[0]:
+        spec = e.get("dividend_futures")
+        if isinstance(spec, dict) and spec.get("chain"):
+            out[e["ticker"]] = {"chain": " ".join(str(spec["chain"]).split()),
+                                "realized": " ".join(str(spec.get("realized") or "").split()) or None}
+    return out
+
+
 def load_implied_spot(path: Path) -> list[str]:
     """Underlyings whose price is delayed against their options (the spot is implied by the options in tQuant)."""
     return [e["ticker"] for e in read_entries(path)[0] if e.get("implied_spot")]
@@ -218,8 +230,9 @@ HEADER = """# Universe of the market data snapshots (edited from tqstudio > Home
 #   options; Curncy -> FX spot, history; Index -> interest-rate fixing, or an equity index with equity_index: true).
 #   active: downloaded by a full download (an inactive one can still be downloaded on its own).
 #   Optional: equity_index, implied_spot (price delayed against its options: spot implied by the options),
-#   option_root ("<root> <exchange>" of the listed options when not the underlying's own), models (calibration flags,
-#   the defaults of calibration.yaml when absent).
+#   option_root ("<root> <exchange>" of the listed options when not the underlying's own), dividend_futures (equity
+#   index: chain = a ticker of its annual dividend futures, realized = index of the dividends paid in the current
+#   period), models (calibration flags, the defaults of calibration.yaml when absent).
 # curves: "<CCY> <tQuant curve name>" and the Bloomberg ICVS curve (names like 6M are Ibor curves, the others OIS).
 """
 

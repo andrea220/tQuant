@@ -13,7 +13,8 @@ import yaml
 
 from .snapshot import run
 from .sources import BloombergSource
-from .universe import load_curves, load_implied_spot, load_option_roots, load_universe, read_entries
+from .universe import (load_curves, load_dividend_futures, load_implied_spot, load_option_roots, load_universe,
+                       read_entries)
 
 BASE = Path(__file__).resolve().parents[1]          # marketdata/
 
@@ -26,6 +27,7 @@ def bootstrap_curves(folder: Path) -> None:
     except ImportError:
         print("tensorquant not installed: curves left as quotes (ir_quotes.csv), bootstrapped by tQuant on load")
         return
+    print("step: bootstrapping the curves", flush=True)
     t0 = time.perf_counter()
     written = bootstrap_snapshot(folder)
     print(f"curves bootstrapped in {time.perf_counter() - t0:.0f}s: {', '.join(written)}")
@@ -39,6 +41,7 @@ def build_vols(folder: Path) -> None:
     except ImportError:
         print("tensorquant not installed: equity vols left as option quotes (eq_option_quotes.csv)")
         return
+    print("step: vol surfaces, repo and dividends", flush=True)
     t0 = time.perf_counter()
     written = calibrate_snapshot_vols(folder)
     print(f"equity vols built in {time.perf_counter() - t0:.0f}s: {', '.join(written)}")
@@ -60,6 +63,7 @@ def main() -> None:
     print(f"market data folder {root}", flush=True)
     settings = yaml.safe_load(Path(args.settings).read_text(encoding="utf-8"))
     path = Path(args.universe)
+    settings["dividend_futures"] = load_dividend_futures(path)
     if settings.get("options"):
         settings["options"]["roots"] = load_option_roots(path)
         settings["options"]["implied_spot"] = load_implied_spot(path)
@@ -88,7 +92,7 @@ def main() -> None:
         bootstrap_curves(folder)
     if (folder / "eq_option_quotes.csv").is_file():
         build_vols(folder)
-    print(f"snapshot -> {folder}")
+    print(f"snapshot -> {folder}", flush=True)
     for f in sorted(folder.iterdir()):
         print(f"  {f.name}")
 

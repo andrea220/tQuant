@@ -3,8 +3,9 @@
 #   options; Curncy -> FX spot, history; Index -> interest-rate fixing, or an equity index with equity_index: true).
 #   active: downloaded by a full download (an inactive one can still be downloaded on its own).
 #   Optional: equity_index, implied_spot (price delayed against its options: spot implied by the options),
-#   option_root ("<root> <exchange>" of the listed options when not the underlying's own), models (calibration flags,
-#   the defaults of calibration.yaml when absent).
+#   option_root ("<root> <exchange>" of the listed options when not the underlying's own), dividend_futures (equity
+#   index: chain = a ticker of its annual dividend futures, realized = index of the dividends paid in the current
+#   period), models (calibration flags, the defaults of calibration.yaml when absent).
 # curves: "<CCY> <tQuant curve name>" and the Bloomberg ICVS curve (names like 6M are Ibor curves, the others OIS).
 
 instruments:
@@ -58,11 +59,13 @@ instruments:
 - ticker: SX5E Index
   active: true
   equity_index: true
+  dividend_futures: {chain: DEDZ8 Index, realized: SX5ED Index}
   models: {LocalVol: true, Heston: false, DisplacedDiffusion: false, HestonSLV: false}
 - ticker: SPX Index
   active: true
   equity_index: true
   implied_spot: true
+  dividend_futures: {chain: ASDZ28 Index, realized: SPXDIVAN Index}
   models: {LocalVol: true, Heston: false, DisplacedDiffusion: false, HestonSLV: false}
 curves:
 - {name: EUR ESTR, ticker: YCSW0514 Index, active: true}

@@ -172,8 +172,9 @@ async function createSnapshot() {
   try {
     const run = await postJson("/api/market/download", body);
     closeNewSnapshot();
+    state.progressHidden = false;
     showDownload(run);
-    setTimeout(pollDownload, 3000);
+    setTimeout(pollDownload, 2000);
   } catch (e) {                               // not started: not authorized, no Python with blpapi, already running
     closeNewSnapshot();
     showDownloadError(e.message);
@@ -212,33 +213,85 @@ function closeDownloadError() {
   if (box.dataset.run) rememberDismissed(box.dataset.run);
 }
 
-function showDownload(run) {
-  const log = $("dl-log");
-  $("snap-new").disabled = Boolean(run && run.running);
-  log.classList.add("hidden");
-  if (!run || (!run.running && run.exit_code === undefined)) return;
-  const what = run.select ? `selected (${run.select.join(", ")})` : "all active";
-  if (run.running) {
-    $("dl-status").textContent = `Downloading ${what}… started ${run.started.slice(11)} (${fmt(run.seconds, 0)} s)`
-      + (run.calibrate ? ", then calibration" : "");
-    log.textContent = (run.log || []).join("\n");
-    log.classList.toggle("hidden", !(run.log || []).length);
-  } else if (run.exit_code === 0) {
-    $("dl-status").textContent = `Last snapshot (${what}) done in ${fmt(run.seconds, 0)} s: ${run.result || ""}`
-      + (run.after ? ` · ${run.after}` : "");
-  } else {
-    $("dl-status").textContent = "";
-    if (run.started !== dismissedRun()) {
-      showDownloadError((run.errors || []).slice(-1)[0] || `the download ended with exit code ${run.exit_code}`,
-        run.log || [], run.started);
-    }
+// ---------- download progress popup ----------
+const duration = (s) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
+const STATE_TEXT = { done: "done", running: "in progress", pending: "waiting", failed: "failed", skipped: "skipped" };
+const MARK = { done: "&#10003;", failed: "&#10005;", running: "", pending: "", skipped: "&ndash;" };
+
+function snapshotLabel(folder) {            // ".../live/20261203/1640" -> "03/12/2026 16:40"
+  const m = /(\d{4})(\d{2})(\d{2})[\\/](\d{2})(\d{2})\s*$/.exec(folder || "");
+  return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : (folder || "");
+}
+
+function renderProgress(run) {
+  const what = run.select ? `Selected equities: ${run.select.join(", ")}` : "All active instruments";
+  const done = !run.running;
+  const ok = done && run.exit_code === 0;
+  const title = $("dlp-title");
+  title.textContent = !done ? "Creating the snapshot…" : ok ? "Snapshot ready" : "Download failed";
+  title.className = !done ? "" : ok ? "ok" : "error";
+  $("dlp-what").textContent = `${what} · started at ${run.started.slice(11)} · `
+    + (done ? `took ${duration(run.seconds)}` : `${duration(run.seconds)} so far`);
+  $("dlp-stages").innerHTML = (run.stages || []).map((s) =>
+    `<li class="${s.state}"><span class="mark">${MARK[s.state]}</span>${s.label}`
+    + `<span class="state">${STATE_TEXT[s.state]}</span></li>`).join("");
+  const activity = $("dlp-activity");
+  activity.textContent = run.running && run.activity ? `Now: ${run.activity}` : "";
+  activity.classList.toggle("hidden", !(run.running && run.activity));
+  const result = $("dlp-result");
+  if (ok) {
+    result.innerHTML = `<p>New snapshot: <b>${snapshotLabel(run.result)}</b>, now the latest one in Market data, `
+      + "Calibration and Tradepad.</p>" + (run.after ? `<p class="muted">${run.after}</p>` : "");
+  } else if (done) {
+    const message = (run.errors || []).slice(-1)[0] || `the download ended with exit code ${run.exit_code}`;
+    result.innerHTML = `<p class="error">${message}</p><p class="muted">No snapshot was written. `
+      + "The log below shows where it stopped.</p>";
   }
+  result.classList.toggle("hidden", !done);
+  $("dlp-log").textContent = (run.log || []).join("\n");
+  $("dlp-details").open = done && !ok;
+  $("dlp-close").textContent = done ? "Close" : "Hide";
+  $("dlp-note").textContent = done ? "" : "The download goes on in the background: reopen this from the page.";
+  $("dl-progress").dataset.run = run.started;
+  $("dl-progress").dataset.done = done ? "1" : "";
+}
+
+function closeProgress() {
+  const box = $("dl-progress");
+  if (box.classList.contains("hidden")) return;
+  box.classList.add("hidden");
+  if (box.dataset.done) rememberDismissed(box.dataset.run);       // a finished run: not shown again on a reload
+  else state.progressHidden = true;                               // hidden while running: reopened at the end
+  showDownload(state.lastRun);
+}
+
+function showDownload(run) {
+  state.lastRun = run;
+  $("snap-new").disabled = Boolean(run && run.running);
+  if (!run || (!run.running && run.exit_code === undefined)) { $("dl-status").textContent = ""; return; }
+  renderProgress(run);
+  const box = $("dl-progress");
+  const finishedAndSeen = !run.running && run.started === dismissedRun();
+  const show = run.running ? !state.progressHidden : !finishedAndSeen;
+  box.classList.toggle("hidden", !show);
+  const status = $("dl-status");
+  if (run.running) {
+    status.innerHTML = `Creating a snapshot… ${duration(run.seconds)} <a class="link" id="dl-show">show progress</a>`;
+  } else if (run.exit_code === 0) {
+    status.innerHTML = `Last snapshot ${snapshotLabel(run.result)} (${duration(run.seconds)}) `
+      + `<a class="link" id="dl-show">details</a>`;
+  } else {
+    status.innerHTML = `<span class="error">Last download failed</span> <a class="link" id="dl-show">details</a>`;
+  }
+  $("dl-show").addEventListener("click", () => { state.progressHidden = false; renderProgress(run);
+    $("dl-progress").classList.remove("hidden"); });
 }
 
 async function pollDownload() {
   const run = await (await fetch("/api/market/download")).json();
+  if (!run.running && state.lastRun && state.lastRun.running) state.progressHidden = false;   // just finished: show it
   showDownload(run);
-  if (run.running) { setTimeout(pollDownload, 3000); return; }
+  if (run.running) { setTimeout(pollDownload, 2000); return; }
   if (run.exit_code === 0) await loadUniverse();             // the new snapshot is the latest one
 }
 
@@ -266,10 +319,12 @@ async function init() {
   $("new-snapshot").addEventListener("click", (e) => { if (e.target === $("new-snapshot")) closeNewSnapshot(); });
   $("dl-error-close").addEventListener("click", closeDownloadError);
   $("dl-error").addEventListener("click", (e) => { if (e.target === $("dl-error")) closeDownloadError(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeDownloadError(); closeNewSnapshot(); } });
+  $("dlp-close").addEventListener("click", closeProgress);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeDownloadError(); closeNewSnapshot(); closeProgress(); } });
   loadDocuments();
   await loadUniverse();
   const run = await (await fetch("/api/market/download")).json();          // a download started earlier
+  showDownload(run);
   if (run.running) pollDownload();
 }
 

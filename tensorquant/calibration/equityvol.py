@@ -88,7 +88,7 @@ from ..timehandles.daycounter import DayCounter, DayCounterConvention
 
 __all__ = ["implied_volatility", "implied_forward", "implied_repo_curve", "black_implied_vol", "LognormalMixture",
            "build_equity_vol", "SmileSurface", "calibrate_snapshot_vols", "implied_spot", "listed_tenors", "GRID_TENORS",
-           "GRID_MONEYNESS"]
+           "GRID_MONEYNESS", "build_dividends", "dividend_futures_prices", "futures_index_dividends"]
 
 # Bjerksund-Stensland is finite and increasing in the vol on this range (NaN below ~1.5%, below the European
 # price at very high vols); equity vols are well inside it
@@ -479,8 +479,10 @@ NARROW_RANGE = (0.9, 1.1)    # an expiry without quotes outside this forward mon
 SHORT_DAYS = 7               # expiries closer than this keep their quotes within NARROW_RANGE only (wings borrowed)
 NARROW_ANCHORS = (0.5, 0.6, 0.7, 0.8, 0.85, 1.15, 1.2, 1.3, 1.5)   # forward moneyness of the borrowed wing points
 NARROW_ANCHOR_WEIGHT = 0.1   # their fit weight (a two-sided quote weighs 1)
-DIVIDEND_YEARS = 10.0        # equity indices: dividends extrapolated at a constant yield to this horizon
+DIVIDEND_YEARS = 10.0        # every underlying: dividends extrapolated at a constant yield to this horizon
 DIVIDEND_KEEP_YEARS = 2.0    # equity indices: projected dividends kept to this horizon, implied by the options beyond
+HISTORY_WINDOW = 30          # days: a dividend of last year repeated within this of a projected one is that dividend
+FUTURES_MAX_SPREAD = 0.05    # dividend futures: the mid when bid / ask are within this fraction of it, else settlement
 
 
 def listed_tenors(times, max_years: float = 6.0) -> list:
@@ -953,13 +955,24 @@ def _add_years(d: date, n: int) -> date:
         return d.replace(year=d.year + n, day=28)
 
 
+def _last_year(items, last: date) -> list:
+    """The dividends of the year that ends at the last ex-date *last*, the pattern repeated year after year: those
+    after ``last - 365 days`` plus half the median spacing of the dividends, so that last year's version of the last
+    dividend (an ex-date a few days later in the calendar, e.g. 2035-08-13 before 2036-08-11) is not taken too and
+    repeated next to it."""
+    window = sorted(d for d in items if d[0] > last - timedelta(days=365 + 31))
+    gaps = [(b[0] - a[0]).days for a, b in zip(window, window[1:]) if b[0] > a[0]]
+    half = 0.5 * float(np.median(gaps)) if gaps else 0.0
+    return [d for d in window if (d[0] - (last - timedelta(days=365))).days > half]
+
+
 def extrapolate_dividends(equity: Equity, years: float = 10.0, repo: float = 0.0) -> pd.DataFrame:
     """Dividends beyond the last projected one, at a constant yield, to *years* (equity indices: the projections cover
     about 3 years, beyond them the repo implied by the options would absorb the missing dividends and the forward
     past the last listed expiry would grow as if none were paid).
 
-    The last projected year (the 365 days to the last projected ex-date) is repeated year after year with its weekly
-    pattern; each dividend keeps the yield of the one it repeats on the forward just before its ex-date,
+    The last projected year (the 365 days to the last projected ex-date, less half a dividend spacing:
+    :func:`_last_year`) is repeated year after year with its weekly pattern; each dividend keeps the yield of the one it repeats on the forward just before its ex-date,
     ``D(d + n years) = D(d) F(d + n years) / F(d)``, with ``F(t) = (S - PV_div(t)) e^{-repo t} / P(0, t)`` on all the
     dividends before ``t`` (the extrapolated ones included, in date order) and the repo held at *repo*: the dividends
     grow with the forward. Payment date = ex-date.
@@ -971,8 +984,8 @@ def extrapolate_dividends(equity: Equity, years: float = 10.0, repo: float = 0.0
 
     Returns:
         pd.DataFrame: ``ex_date, pay_date, amount`` of the extrapolated dividends (empty without projections or when
-        they already reach the horizon); ``attrs``: ``last_projected``, ``yield`` (of the first extrapolated year on
-        the forward at its middle), ``repo``.
+        they already reach the horizon); ``attrs``: ``last_projected``, ``yield`` (of the repeated year on the forward
+        at its middle: every extrapolated dividend keeps it), ``repo``.
     """
     columns = ["ex_date", "pay_date", "amount"]
     curve = equity.dividends
@@ -989,14 +1002,14 @@ def extrapolate_dividends(equity: Equity, years: float = 10.0, repo: float = 0.0
         return pd.DataFrame(columns=columns)
     spot = float(equity.spot)
     disc = equity.discount_curve
-    base = sorted((d for d in divs if d[0] > last - timedelta(days=365)), key=lambda d: d[0])
+    base = _last_year(divs, last)
     targets = []                                           # the extrapolated ex-dates, increasing
     n = 1
     while _add_years(base[0][0], n) <= horizon:
         targets += [(_add_years(e, n), a, e) for e, _, a in base if _add_years(e, n) <= horizon]
         n += 1
-    dates = sorted({p for _, p, _ in divs} | {e for e, _, _ in base} | {t for t, _, _ in targets}
-                   | {last + timedelta(days=182)})
+    middle = last - timedelta(days=182)                     # middle of the repeated year
+    dates = sorted({p for _, p, _ in divs} | {e for e, _, _ in base} | {t for t, _, _ in targets} | {middle})
     dfs = dict(zip(dates, np.ravel(disc.discounts(dates).numpy()) if hasattr(disc, "discounts")
                    else [float(disc.discount(d)) for d in dates]))   # one evaluation of the curve
 
@@ -1015,10 +1028,7 @@ def extrapolate_dividends(equity: Equity, years: float = 10.0, repo: float = 0.0
     frame = pd.DataFrame(out, columns=columns)
     frame.attrs.update(last_projected=last, repo=repo)
     if len(frame):
-        middle = last + timedelta(days=182)
-        first = frame[frame["ex_date"] <= _add_years(last, 1)]
-        before = pv_projected(middle) + float(sum(r["amount"] * dfs[r["ex_date"]] for r in out if r["ex_date"] < middle))
-        frame.attrs["yield"] = float(first["amount"].sum() / forward(middle, before))
+        frame.attrs["yield"] = float(sum(a for _, _, a in base) / forward(middle, pv_projected(middle)))
     return frame
 
 
@@ -1075,15 +1085,12 @@ def implied_index_dividends(equity: Equity, quotes: pd.DataFrame, keep_years: fl
     cutoff = min(_add_years(reference, int(keep_years)) + timedelta(days=int(round((keep_years % 1) * 365))),
                  last_projected)
     kept = [d for d in projected if d[0] <= cutoff]
-    template = [d for d in projected if d[0] > last_projected - timedelta(days=365)]      # one year of the pattern
+    template = _last_year(projected, last_projected)                                   # one year of the pattern
     disc = equity.discount_curve
     spot = float(equity.spot)
 
     def with_dividends(items):
-        e, p, a = zip(*items) if items else ((), (), ())
-        dc = DividendCurve(reference, list(e), list(a), curve.currency, payment_dates=list(p),
-                           daycounter_convention=DayCounterConvention.Actual365) if items else None
-        return Equity(equity.ticker, equity.currency, equity.spot, disc, None, dc, None, None)
+        return _with_dividends(equity, items)
 
     view_kept = with_dividends(kept)
     repo = _projected_repo(view_kept, quotes, cutoff, min_repo_days)
@@ -1119,6 +1126,218 @@ def implied_index_dividends(equity: Equity, quotes: pd.DataFrame, keep_years: fl
     return out
 
 
+def _with_dividends(equity: Equity, items) -> Equity:
+    """View of *equity* (spot, discount curve) with the dividends ``[(ex, pay, amount)]`` only."""
+    reference = equity.discount_curve.reference_date
+    e, p, a = zip(*sorted(items)) if items else ((), (), ())
+    dc = DividendCurve(reference, list(e), list(a), equity.currency, payment_dates=list(p),
+                       daycounter_convention=DayCounterConvention.Actual365) if items else None
+    return Equity(equity.ticker, equity.currency, equity.spot, equity.discount_curve, None, dc, None, None)
+
+
+def dividend_futures_prices(futures: pd.DataFrame) -> pd.DataFrame:
+    """Price of each listed dividend future (index points of the dividends of its period): the mid when bid and ask
+    are within ``FUTURES_MAX_SPREAD`` of it, else the settlement; a contract without a price or without open interest
+    dropped.
+
+    Args:
+        futures (pd.DataFrame): Rows of ``eq_dividend_futures.csv`` (``contract, period_start, period_end, bid, ask,
+            settle, open_interest, realized``).
+
+    Returns:
+        pd.DataFrame: ``contract, period_start, period_end`` (dates), ``price``, ``price_source`` (``mid`` /
+        ``settle``), ``realized`` (NaN out of the current period), by period end.
+    """
+    columns = ["contract", "period_start", "period_end", "price", "price_source", "realized"]
+    rows = []
+    for r in (futures.to_dict("records") if futures is not None else []):
+        bid, ask, settle, oi = (r.get(k) for k in ("bid", "ask", "settle", "open_interest"))
+        if oi is None or pd.isna(oi) or float(oi) <= 0:
+            continue
+        if bid is not None and ask is not None and not pd.isna(bid) and not pd.isna(ask) and 0 < bid <= ask \
+                and ask - bid <= FUTURES_MAX_SPREAD * 0.5 * (bid + ask):
+            price, source = 0.5 * (float(bid) + float(ask)), "mid"
+        elif settle is not None and not pd.isna(settle):
+            price, source = float(settle), "settle"
+        else:
+            continue
+        realized = r.get("realized")
+        rows.append({"contract": r["contract"], "period_start": pd.Timestamp(r["period_start"]).date(),
+                     "period_end": pd.Timestamp(r["period_end"]).date(), "price": price, "price_source": source,
+                     "realized": np.nan if realized is None or pd.isna(realized) else float(realized)})
+    return pd.DataFrame(rows, columns=columns).sort_values("period_end", kind="stable").reset_index(drop=True)
+
+
+def futures_index_dividends(equity: Equity, futures: pd.DataFrame, quotes: Optional[pd.DataFrame] = None,
+                            years: float = DIVIDEND_YEARS, min_repo_days: int = 30) -> pd.DataFrame:
+    """Dividends of an equity index from its listed annual dividend futures (the market dividends of each year).
+
+    - Each contract (priced by :func:`dividend_futures_prices`) gives the dividends with ex-date in its period, in
+      index points, undiscounted. They are spread over the dividend dates of the period with the shape of the
+      projections of *equity* (weekly points), beyond the projections with their last year repeated (the
+      seasonality), scaled so that the period sums to the price.
+    - The current period: the price less the dividends already paid (``realized``) over the dates after the reference
+      date; without the paid ones, the projections of the period are kept.
+    - The contracts are used in order while their periods follow each other; past the last one (or a gap), a constant
+      yield to *years* (:func:`extrapolate_dividends`), with the repo implied by the options at the last listed
+      expiry within these dividends (0 without quotes).
+
+    The repo of the index is then implied from the options expiry by expiry on these dividends (not held).
+
+    Args:
+        equity (Equity): The index: spot, discount curve, projected dividends (the shape).
+        futures (pd.DataFrame): Its rows of ``eq_dividend_futures.csv``.
+        quotes (pd.DataFrame, optional): Its option quotes (the repo of the extrapolation).
+        years (float): Horizon of the dividends.
+        min_repo_days (int): Shortest expiry for the repo of the extrapolation.
+
+    Returns:
+        pd.DataFrame: ``ex_date, pay_date, amount, source`` (``download`` for the current period without the paid
+        dividends, ``futures``, ``extrapolated``); ``attrs``: ``futures`` (per contract: ``contract``, ``period_end``,
+        ``price``, ``price_source``, ``realized``, ``points`` spread, ``projected`` points of the projections in the
+        period, None where they do not cover it), ``futures_to``, ``repo``, ``yield``. Empty without a usable contract
+        or without projections (the shape).
+    """
+    columns = ["ex_date", "pay_date", "amount", "source"]
+    reference = equity.discount_curve.reference_date
+    prices = dividend_futures_prices(futures)
+    curve = equity.dividends
+    projected = []
+    if curve is not None and len(curve):
+        projected = sorted((e, float(a)) for e, a in zip(curve.ex_dates, curve.amounts) if e > reference)
+    prices = prices[prices["period_end"] > reference]
+    if prices.empty or not projected:
+        return pd.DataFrame(columns=columns)
+    last_projected = projected[-1][0]
+    template = _last_year([(e, e, a) for e, a in projected], last_projected)
+
+    def shape(start: date, end: date) -> dict:
+        out = {e: a for e, a in projected if start < e <= end}
+        for e, _, a in template:
+            for n in range(1, 60):
+                d = _add_years(e, n)
+                if d > end:
+                    break
+                if start < d and d > last_projected:
+                    out[d] = a
+        return out
+
+    rows, items, report = [], [], []
+    previous_end = None
+    for r in prices.to_dict("records"):
+        start, end = r["period_start"], r["period_end"]
+        if previous_end is not None and start != previous_end:
+            break                                          # a gap: the futures stop here
+        previous_end = end
+        dates = shape(max(start, reference), end)
+        projected_points = (sum(a for e, a in projected if start < e <= end)
+                            if end <= last_projected else None)
+        current = start < reference
+        if current and np.isnan(r["realized"]):            # paid part unknown: the projections of the period
+            for d in sorted(dates):
+                items.append((d, d, dates[d]))
+                rows.append({"ex_date": d, "pay_date": d, "amount": dates[d], "source": "download"})
+            report.append({**r, "points": sum(dates.values()), "projected": projected_points})
+            continue
+        target = max(r["price"] - (r["realized"] if current else 0.0), 0.0)
+        weight = sum(dates.values())
+        if weight <= 0:
+            break
+        for d in sorted(dates):
+            amount = target * dates[d] / weight
+            if amount > 0:
+                items.append((d, d, amount))
+                rows.append({"ex_date": d, "pay_date": d, "amount": amount, "source": "futures"})
+        report.append({**r, "points": target, "projected": projected_points})
+    if not report:
+        return pd.DataFrame(columns=columns)
+    view = _with_dividends(equity, items)
+    last = max(e for e, _, _ in items) if items else reference
+    repo = _projected_repo(view, quotes, last, min_repo_days) if quotes is not None and len(quotes) else 0.0
+    extra = extrapolate_dividends(view, years, repo) if items else pd.DataFrame(columns=columns[:3])
+    rows += [{"ex_date": x["ex_date"], "pay_date": x["pay_date"], "amount": float(x["amount"]),
+              "source": "extrapolated"} for x in extra.to_dict("records")]
+    out = pd.DataFrame(rows, columns=columns).sort_values("ex_date", kind="stable").reset_index(drop=True)
+    for x in report:
+        x["period_start"], x["period_end"] = x["period_start"].isoformat(), x["period_end"].isoformat()
+    out.attrs.update(futures=report, futures_to=previous_end, repo=repo, last_projected=last_projected,
+                     **{"yield": extra.attrs.get("yield")})
+    return out
+
+
+def build_dividends(equity: Equity, quotes: Optional[pd.DataFrame] = None, index: bool = False,
+                    history: Optional[pd.DataFrame] = None, keep_years: float = DIVIDEND_KEEP_YEARS,
+                    years: float = DIVIDEND_YEARS, min_repo_days: int = 30,
+                    futures: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+    """The dividends of an underlying to *years*, by the default rule for every underlying (the downloaded ones are
+    the dividends of *equity*: declared and projected).
+
+    - Equity index with listed dividend futures: :func:`futures_index_dividends` (the futures' dividends of each
+      year, then a constant yield; the repo is then implied by the options on them, expiry by expiry).
+    - Equity index with option quotes: :func:`implied_index_dividends` (projections to *keep_years*, then implied by
+      the listed forwards with the repo held, then a constant yield).
+    - Otherwise (single stocks, ETFs, an index without quotes): every downloaded dividend is kept (the repo implied by
+      the options absorbs the rest of the carry: a stock's repo can go special, so the dividends are not implied
+      from the options). When the projections do not reach one year from the reference date, the dividends paid in
+      the last year (*history*, ex-dates within the year before the reference date) are repeated one year later,
+      except those within ``HISTORY_WINDOW`` days of a projected one (the same dividend). Beyond: a constant yield to
+      *years* (:func:`extrapolate_dividends`) from the last year of these, with the repo implied by the options at
+      the last listed expiry within them (0 without quotes).
+
+    Args:
+        equity (Equity): The underlying with its downloaded dividends (spot, discount curve).
+        quotes (pd.DataFrame, optional): Its option quotes.
+        index (bool): An equity index.
+        history (pd.DataFrame, optional): Dividends paid: ``ex_date, pay_date, amount``.
+        keep_years (float): Index projections kept up to this horizon.
+        years (float): Horizon of the dividends.
+        min_repo_days (int): Shortest expiry for the repo level.
+        futures (pd.DataFrame, optional): Rows of ``eq_dividend_futures.csv`` of an index.
+
+    Returns:
+        pd.DataFrame: ``ex_date, pay_date, amount, source`` (``download``, ``historical``, ``futures``, ``implied``,
+        ``extrapolated``); ``attrs``: ``repo`` held, ``yield`` of the extrapolation, ``last_projected``, and for an
+        index ``cutoff`` and ``implied``. Empty without any dividend (downloaded or paid).
+    """
+    columns = ["ex_date", "pay_date", "amount", "source"]
+    reference = equity.discount_curve.reference_date
+    curve = equity.dividends
+    projected = []
+    if curve is not None and len(curve):
+        pays = curve.payment_dates or curve.ex_dates
+        projected = sorted((e, p, float(a)) for e, p, a in zip(curve.ex_dates, pays, curve.amounts) if e > reference)
+    if index and projected and futures is not None and len(futures):
+        out = futures_index_dividends(equity, futures, quotes, years, min_repo_days)
+        if len(out):
+            return out
+    if index and projected and quotes is not None and len(quotes):
+        return implied_index_dividends(equity, quotes, keep_years, years, min_repo_days)
+    items = list(projected)
+    rows = [{"ex_date": e, "pay_date": p, "amount": a, "source": "download"} for e, p, a in projected]
+    last_projected = projected[-1][0] if projected else None
+    if (last_projected is None or last_projected < _add_years(reference, 1)) and history is not None and len(history):
+        for r in history.to_dict("records"):
+            ex, pay = pd.Timestamp(r["ex_date"]).date(), pd.Timestamp(r["pay_date"]).date()
+            if not (_add_years(reference, -1) < ex <= reference) or float(r["amount"]) <= 0:
+                continue
+            new_ex, new_pay = _add_years(ex, 1), _add_years(pay, 1)
+            if new_ex <= reference or any(abs((new_ex - e).days) <= HISTORY_WINDOW for e, _, _ in projected):
+                continue
+            items.append((new_ex, new_pay, float(r["amount"])))
+            rows.append({"ex_date": new_ex, "pay_date": new_pay, "amount": float(r["amount"]), "source": "historical"})
+    if not items:
+        return pd.DataFrame(columns=columns)
+    last = max(e for e, _, _ in items)
+    view = _with_dividends(equity, items)
+    repo = _projected_repo(view, quotes, last, min_repo_days) if quotes is not None and len(quotes) else 0.0
+    extra = extrapolate_dividends(view, years, repo)
+    rows += [{"ex_date": r["ex_date"], "pay_date": r["pay_date"], "amount": float(r["amount"]),
+              "source": "extrapolated"} for r in extra.to_dict("records")]
+    out = pd.DataFrame(rows, columns=columns).sort_values("ex_date", kind="stable").reset_index(drop=True)
+    out.attrs.update(repo=repo, last_projected=last_projected, **{"yield": extra.attrs.get("yield")})
+    return out
+
+
 def _projected_repo(equity: Equity, quotes: pd.DataFrame, last: date, min_days: int = 30) -> float:
     """Repo implied by the options at the last listed expiry within the projected dividends (from *min_days*), with
     the quotes of :func:`build_equity_vol` (two-sided, else the settlement prices); 0 if none."""
@@ -1146,6 +1365,24 @@ def _equity_indices(folder: Path) -> set:
     return codes & set(pd.read_csv(spot_path)["ticker"].astype(str))
 
 
+def _own(table: Optional[pd.DataFrame], ticker: str, ccy: str) -> Optional[pd.DataFrame]:
+    """Rows of *ticker* / *ccy* of a dividend table (``None`` without the table)."""
+    if table is None:
+        return None
+    return table[(table["ticker"].astype(str) == ticker) & (table["ccy"] == ccy)]
+
+
+def _downloaded(div_table: pd.DataFrame, ticker: str, ccy: str, evaluation_date: date) -> Optional[DividendCurve]:
+    """The downloaded dividends of *ticker* as a :class:`DividendCurve` (``None`` without any)."""
+    own = _own(div_table, ticker, ccy)
+    if not len(own):
+        return None
+    return DividendCurve.from_dataframe(
+        reference_date=evaluation_date, df=own.sort_values("ex_date"), ex_date_col="ex_date", amount_col="amount",
+        declared_date_col=None, payment_date_col="pay_date", currency=Currency(ccy),
+        daycounter_convention=DayCounterConvention.Actual365)
+
+
 def calibrate_snapshot_vols(folder) -> list:
     """Vol surfaces and repo curves of the equities of a snapshot folder (``<yyyymmdd>/<set>/`` with
     ``eq_option_quotes.csv``, curves already there): writes ``eq_vol.csv``, ``eq_repo.csv`` (read by
@@ -1167,9 +1404,13 @@ def calibrate_snapshot_vols(folder) -> list:
     evaluation_date = _dt.datetime.strptime(folder.parent.name, "%Y%m%d").date()
     quotes = pd.read_csv(folder / "eq_option_quotes.csv")
     indices = _equity_indices(folder)
-    # the downloaded dividends: eq_dividends_download.csv once written (the projections of the indices are replaced in
-    # eq_dividends.csv beyond DIVIDEND_KEEP_YEARS), else the rows of eq_dividends.csv as downloaded
+    # the downloaded dividends: eq_dividends_download.csv once written (eq_dividends.csv then holds the dividends
+    # built by build_dividends), else the rows of eq_dividends.csv as downloaded
     download_path, div_path = folder / "eq_dividends_download.csv", folder / "eq_dividends.csv"
+    history_path = folder / "eq_dividends_history.csv"
+    history = pd.read_csv(history_path) if history_path.is_file() else None
+    futures_path = folder / "eq_dividend_futures.csv"
+    futures = pd.read_csv(futures_path) if futures_path.is_file() else None
     div_table = None
     if download_path.is_file():
         div_table = pd.read_csv(download_path)
@@ -1178,7 +1419,7 @@ def calibrate_snapshot_vols(folder) -> list:
         if "source" in div_table:
             div_table = div_table[div_table["source"].isna() | (div_table["source"] == "download")]
         div_table = div_table[["ticker", "ccy", "ex_date", "pay_date", "amount"]].reset_index(drop=True)
-    index_dividends = {}                                    # (ticker, ccy) -> the dividends used for an index
+    built = {}                                              # (ticker, ccy) -> the dividends built (build_dividends)
     previous = Settings.evaluation_date
     Settings.evaluation_date = evaluation_date
     vols, repos, reports, quote_rows, implied_spots = [], [], [], [], {}
@@ -1189,15 +1430,9 @@ def calibrate_snapshot_vols(folder) -> list:
                     "ref_spot": float(grp["ref_spot"].iloc[0]), "spot_source": grp["spot_source"].iloc[0]}
             try:
                 eq = mkt.get_equity(ticker, ccy=Currency[ccy])
-                dividends = eq.dividends
-                index = ticker in indices and div_table is not None
-                if index:                                   # the downloaded projections only
-                    own = div_table[(div_table["ticker"] == ticker) & (div_table["ccy"] == ccy)]
-                    dividends = (DividendCurve.from_dataframe(
-                        reference_date=evaluation_date, df=own.sort_values("ex_date"), ex_date_col="ex_date",
-                        amount_col="amount", declared_date_col=None, payment_date_col="pay_date",
-                        currency=Currency(ccy), daycounter_convention=DayCounterConvention.Actual365)
-                        if len(own) else None)
+                index = ticker in indices
+                dividends = _downloaded(div_table, ticker, ccy, evaluation_date) if div_table is not None \
+                    else eq.dividends
                 view = Equity(ticker, eq.currency, tf.Variable(info["ref_spot"], dtype=DTYPE), eq.discount_curve,
                               None, dividends, eq.div_yield, None)
                 if str(info["spot_source"]).startswith("implied"):      # delayed price: spot from the options
@@ -1205,19 +1440,28 @@ def calibrate_snapshot_vols(folder) -> list:
                     info.update(ref_spot=spot, spot_source=f"implied from the options ({anchor.isoformat()})")
                     view.spot.assign(spot)
                     implied_spots[(ticker, ccy)] = spot
-                if index and dividends is not None and len(dividends):
-                    # projections to the cutoff, then implied by the listed forwards (repo held), then constant yield
-                    used = implied_index_dividends(view, grp)
+                if eq.div_yield is None or dividends is not None:
+                    # the default rule: index projections + implied + constant yield, stocks projections (or last
+                    # year's dividends) + constant yield
+                    used = build_dividends(view, grp, index, _own(history, ticker, ccy),
+                                           futures=_own(futures, ticker, ccy))
                     if len(used):
                         view = Equity(ticker, eq.currency, view.spot, eq.discount_curve, None, DividendCurve(
                             evaluation_date, list(used["ex_date"]), [float(a) for a in used["amount"]],
                             Currency(ccy), payment_dates=list(used["pay_date"]),
                             daycounter_convention=DayCounterConvention.Actual365), eq.div_yield, None)
-                        index_dividends[(ticker, ccy)] = used
-                        implied = used.attrs["implied"]
-                        info.update(div_cutoff=used.attrs["cutoff"].isoformat(), div_repo_held=used.attrs["repo"],
-                                    div_implied_to=implied[-1]["expiry"] if implied else None,
-                                    div_extrapolated_yield=used.attrs.get("yield"))
+                        built[(ticker, ccy)] = used
+                        implied = used.attrs.get("implied")
+                        info.update(div_repo_held=used.attrs["repo"], div_extrapolated_yield=used.attrs.get("yield"),
+                                    div_sources=",".join(sorted(set(used["source"]))))
+                        if "cutoff" in used.attrs:
+                            info.update(div_cutoff=used.attrs["cutoff"].isoformat(),
+                                        div_implied_to=implied[-1]["expiry"] if implied else None)
+                        if "futures" in used.attrs:
+                            info.update(div_futures_to=used.attrs["futures_to"].isoformat(),
+                                        div_futures=json.dumps(used.attrs["futures"]))
+                    else:
+                        info.update(div_sources="none")
                 surface, repo, report = build_equity_vol(view, grp)
             except (ValueError, KeyError) as exc:
                 reports.append({**info, "error": str(exc)})
@@ -1255,13 +1499,15 @@ def calibrate_snapshot_vols(folder) -> list:
                                                                  "iv_bid", "iv_mid", "iv_ask", "settlement", "used",
                                                                  "model_vol"]))
     written = ["eq_vol.csv", "eq_repo.csv", "eq_vol_calibration.csv", "eq_vol_quotes.csv"]
-    if index_dividends:                                   # the indices' dividends replaced, the download kept apart
+    if built:                                             # the dividends built replace the download, kept apart
+        if div_table is None:
+            div_table = pd.DataFrame(columns=["ticker", "ccy", "ex_date", "pay_date", "amount"])
         if not download_path.is_file():
             div_table.to_csv(download_path, index=False)
             written.append("eq_dividends_download.csv")
-        keep = div_table[[(t, c) not in index_dividends for t, c in zip(div_table["ticker"], div_table["ccy"])]]
+        keep = div_table[[(t, c) not in built for t, c in zip(div_table["ticker"], div_table["ccy"])]]
         parts = [keep.assign(source="download")]
-        for (ticker, ccy), used in index_dividends.items():
+        for (ticker, ccy), used in built.items():
             parts.append(used.assign(ticker=ticker, ccy=ccy, ex_date=[d.isoformat() for d in used["ex_date"]],
                                      pay_date=[d.isoformat() for d in used["pay_date"]]))
         table = pd.concat(parts, ignore_index=True)[["ticker", "ccy", "ex_date", "pay_date", "amount", "source"]]

@@ -30,22 +30,22 @@ equity vol surfaces from the listed options (lognormal mixture per expiry with a
 straight wings beyond the quotes, calendar step, settlement prices only without a bid / ask market, guided expiries
 with a wing free of quotes), repo curves, index dividends implied with the repo held.
 
-1. [ ] **Index dividends from dividend futures.** The Bloomberg projections (`BDVD_PROJ_DIV_INDX_PTS`) cover about
-   3 years and the listed options with a bid / ask market about 2 (SX5E on 2026-11-13: quoted to Dec-2028); beyond,
-   the dividends are projected at a constant yield with the repo held (SX5E 3.10%, about 202-210 points a year, where
-   the settlement prices of the 2029-2032 options gave 155-168). Eurex dividend futures (SX5E, yearly to about 10
-   years) give the market dividends of each year: download them, use them for the years they quote (repo implied
-   from the options with those dividends), the constant yield only beyond.
-2. [ ] **SPX implied dividends.** On 2026-11-13 the dividends implied by the listed forwards fell to about 55 points
-   in 2031 (a financing spread growing with the maturity left in the dividends?). Check again with the settlement
-   prices dropped (forwards from the quoted expiries only, constant yield beyond) and against the dividend futures.
-3. [ ] **Single stocks: dividends and long repo.** The Bloomberg projections are used as downloaded and the repo
+Done (`DEVELOPMENT_LOG.md`): the default dividend rule for every underlying (declared, projected, (indices)
+implied, constant yield to 10 years; stocks without a year of projections repeat last year's paid dividends), and
+the index dividends from the listed dividend futures (SX5E Eurex, SPX CME, to 2035; the repo then implied expiry by
+expiry). The SPX dividends implied by the forwards (34-55 points from 2029 against 87-90 of the futures) are no longer
+used.
+
+1. [ ] **SPX: the forwards against the dividend futures.** With the futures' dividends (87-90 points a year) the
+   SPX repo goes from -0.55% at one year to -0.89% at five (2026-12-03): check that this is a funding / borrow level
+   and not a forward error of the long SPX options (settlement prices, the delayed spot).
+2. [ ] **Single stocks: dividends and long repo.** The Bloomberg projections are used as downloaded and the repo
    absorbs the rest of the carry: check that the implied repo of the long quoted expiries is plausible (ENI and ISP
    to 2029, AAPL and MSFT to Jan-2029) and what a projection error does to it.
-4. [ ] **Index repo from total return futures.** The listed options give the repo to two or three years; the Eurex
+3. [ ] **Index repo from total return futures.** The listed options give the repo to two or three years; the Eurex
    TRF spreads (EURO STOXX 50, quarterly to about five years) give it beyond: download them and imply the repo by
    inverting `TotalReturnFuturePricer` (not minus the spread: the spread also carries the interest on the
-   dividends to the expiry), with the dividends from the dividend futures (item 1)
+   dividends to the expiry), with the dividends from the dividend futures (done).
 
 Then (in order):
 

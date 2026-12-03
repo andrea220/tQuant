@@ -803,3 +803,45 @@ Order of the refactor: 1. market & time handles → 2. equity (analytic) → 3. 
       expiry, the dividends' interest in the spread, value of a position, future = swap undiscounted, forward repo,
       the repo hedge of an autocallable: issuer long 86 per bp, 137 futures). Models and Pricing, Architecture,
       exercises linked.
+- [x] **Default dividend rule for every underlying** (`build_dividends` in `calibration/equityvol.py`, used by
+      `calibrate_snapshot_vols` for all the underlyings): sources by priority on the ex-dates, declared > projected >
+      implied by the options (indices only, `implied_index_dividends`, unchanged) > constant yield to 10 years
+      (`extrapolate_dividends`: last year repeated, each dividend keeping the yield of the one it repeats, repo held at
+      the level of the last listed expiry within the known dividends, 0 without options). Single stocks and ETFs keep
+      every projection and are no longer cut at the end of the projections (2029 on the 2026-11-26 snapshot: the
+      forward then grew as if nothing were paid); the options give their repo, not their dividends (a special repo
+      would go into the dividends). Projections short of a year: the dividends paid in the last year repeated one year
+      later (`eq_dividends_history.csv`, new in `mdbuild`: `DVD_HIST_ALL` ex-dates in the last 400 days), except
+      within 30 days of a projected one. `source` = download / historical / implied / extrapolated in
+      `eq_dividends.csv`, `div_sources` in the calibration report. On a copy of the 2026-11-26 16:40 snapshot (54 s):
+      SOXX 0.70 -> 1.46 a year to 2035 (yield 0.74%), IGV 0.04-0.05 (0.04%), SPX and SX5E unchanged, repo pillars of
+      the listed expiries unchanged (the extrapolation starts after the last listed expiry). Tests
+      (`TestDefaultDividends`): projections kept then the yield of `extrapolate_dividends` (1e-12), repo of the
+      options held, last year repeated with the overlap dropped, nothing without data; a stock snapshot extrapolated
+      like an index; `mdbuild` history table.
+      Fix found on the 2026-12-03 16:10 snapshot: the repeated year (the 365 days to the last known ex-date) took
+      also last year's version of the last dividend when the calendar drifts by a few days (AAPL 2035-08-13 and
+      2036-08-11; the SX5E late-November week, 8.85 and 9.36 points), so it was paid twice a year: now the year starts
+      half a median dividend spacing later (`_last_year`, also the seasonal template of the implied index dividends).
+      SX5E extrapolated dividends 209.7 -> 201.0 points in 2029 (the double November week, since the extrapolation of
+      the indices was introduced), AAPL 2036 2.23 -> 1.78; yield of the extrapolation now that of the repeated year
+      (AAPL 0.33%, was 0.16% on a year cut by the horizon). Test: a drifting quarterly calendar, no dividend doubled.
+- [x] **Index dividends from the listed dividend futures.** `mdbuild`: `dividend_futures` of an index in
+      `universe.yaml` (a ticker of the chain and the index of the period's paid dividends: SX5E `DEDZ8 Index` /
+      `SX5ED Index`, Eurex, 100 per point; SPX `ASDZ28 Index` / `SPXDIVAN Index`, CME, 250 per point, checked on the
+      terminal), `FUT_CHAIN` then the December contracts after today (quarterly ones dropped), each on the year from
+      the previous December expiry (third Friday), bid / ask / settlement / open interest / multiplier, the paid
+      dividends on the current period: `eq_dividend_futures.csv`. Calibration (`build_dividends` ->
+      `futures_index_dividends`, `dividend_futures_prices`): price = mid within 5% of it, else settlement, no open
+      interest dropped; each contract's points spread over the weekly dates of its period with the shape of the
+      projections (beyond them their last year repeated) and scaled to the price; the current period = price - paid;
+      the futures stop at the first gap; beyond, the constant yield; the repo is then implied by the options expiry by
+      expiry (no longer held); `source` = futures, `div_futures` / `div_futures_to` in the report. On a copy of the
+      2026-12-03 16:10 snapshot with the futures of the day: SX5E 188.6 / 199.0 / 196.9 / 192.3 points in 2027-2030,
+      falling to 174.8 in 2035 (the extrapolation gave about 200 flat), Dec-26 0.37 left (174.95 - 174.58 paid); SPX
+      86.5-89.6 a year to 2035 against 34-55 implied by the forwards from 2029; SPX repo now -0.60% (Jan-27) to -0.89%
+      (Dec-31) instead of held at -0.63%, SX5E repo within 0.1% of before to Dec-28. Tests: periods sum to their
+      futures (1e-12) with the true dividends recovered from projections +30%, current period less the paid ones,
+      mid / settlement, a dropped contract stops the futures, the current period without the paid ones keeps the
+      projections; snapshot with futures on the true dividends and options on a true repo curve: dividends exact and
+      the repo of every expiry recovered (1e-6), rerun = same file; `mdbuild` chain, periods, universe entry.

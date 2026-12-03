@@ -342,3 +342,26 @@ label.choice input { width: auto; margin-top: 2px; }
 /* a panel heading with a button on its right edge (Market Data: Fit view above the vol matrix) */
 .panel h2.head-with-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .panel h2.head-with-right .head-right { margin-left: auto; }
+
+/* download progress popup */
+.dl-progress-box { width: min(620px, 94vw); }
+.dl-progress-box h2.ok { color: var(--pos); }
+.dl-progress-box h2.error { color: var(--neg); }
+#dlp-what { margin: 0 0 14px; }
+ol.stages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+ol.stages li { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+ol.stages .mark { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center;
+                  justify-content: center; font-size: 12px; font-weight: 700; flex: none; border: 2px solid var(--line);
+                  color: var(--muted); }
+ol.stages li.done .mark { background: var(--pos); border-color: var(--pos); color: #fff; }
+ol.stages li.failed .mark { background: var(--neg); border-color: var(--neg); color: #fff; }
+ol.stages li.running .mark { border-color: var(--accent-soft); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+ol.stages li.running { font-weight: 600; }
+ol.stages li.pending, ol.stages li.skipped { color: var(--muted); }
+ol.stages .state { margin-left: auto; font-size: 12px; color: var(--muted); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.dlp-activity { margin: 14px 0 0; padding: 8px 12px; background: var(--accent-soft); border-radius: 8px; font-size: 13px; }
+.dlp-result { margin: 14px 0 0; font-size: 14px; }
+.dlp-result p { margin: 0 0 6px; }
+#dlp-details { margin-top: 12px; }
+a.link { color: var(--accent); cursor: pointer; text-decoration: underline; }

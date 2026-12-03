@@ -426,6 +426,41 @@ def bloomberg_reachable(host: str, port: int, timeout: float = 1.0) -> bool:
         return False
 
 
+STAGES = [("download", "Download from Bloomberg", ("step: bootstrapping the curves", "step: vol surfaces",
+                                                      "snapshot ->")),
+          ("curves", "Bootstrap the interest-rate curves", ("curves bootstrapped", "curves left as quotes")),
+          ("vols", "Vol surfaces, repo and dividends", ("equity vols built", "equity vols left as option quotes"))]
+STAGE_STARTS = {"curves": "step: bootstrapping the curves", "vols": "step: vol surfaces"}
+
+
+def download_stages(log: list[str], running: bool, exit_code, calibrate: bool = False, after=None) -> list[dict]:
+    """The stages of a download read from its output (``step:`` lines and the end lines of ``mdbuild``): ``key``,
+    ``label``, ``state`` = ``done`` / ``running`` / ``pending`` / ``failed`` / ``skipped``; with *calibrate* the start of
+    the model calibration as a last stage."""
+    out, current_found = [], False
+    for key, label, ends in STAGES:
+        done = any(e in l for l in log for e in ends)
+        started = key == "download" or any(l.startswith(STAGE_STARTS[key]) for l in log)
+        if done:
+            state = "done"
+        elif running:
+            state = "running" if started and not current_found else "pending"
+        elif exit_code == 0:
+            state = "skipped"
+        else:
+            state = "failed" if not current_found else "pending"
+        current_found = current_found or state in ("running", "failed")
+        out.append({"key": key, "label": label, "state": state})
+    if calibrate:
+        if after is None:
+            state = "pending" if running or exit_code == 0 else "skipped"
+        else:
+            state = "failed" if "Error" in str(after) or str(after).startswith("no snapshot") else "done"
+        out.append({"key": "calibration", "label": "Start the model calibration (runs in Calibration)",
+                    "state": state})
+    return out
+
+
 class DownloadRuns:
     """``python -m mdbuild --root <market data folder>`` (the code of the repository, the data of the shared folder)
     started from the app in a separate process, one at a time; its output read back. The Bloomberg terminal must be
@@ -487,7 +522,10 @@ class DownloadRuns:
             self.run["t1"] = time.perf_counter()
         end = self.run["t1"] or time.perf_counter()
         result = next((l.split("-> ")[-1].strip() for l in log if l.startswith("snapshot ->")), None)
+        steps = [l[len("step: "):] for l in log if l.startswith("step: ")]
         return {"running": code is None, "exit_code": code, "started": self.run["started"], "python": self.run["python"],
+                "stages": download_stages(log, code is None, code, bool(self.run.get("then")), self.run.get("after")),
+                "activity": steps[-1] if steps else None,
                 "select": self.run.get("select"), "calibrate": self.run.get("then"),
                 "after": self.run.get("after"),
                 "seconds": round(end - self.run["t0"], 1), "result": result, "log": log[-12:],

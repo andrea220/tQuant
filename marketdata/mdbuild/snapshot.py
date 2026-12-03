@@ -17,6 +17,8 @@ from .universe import Curve, Instrument
 
 
 DECLARED_WINDOW = 30          # days: a projection this close to a declared dividend is that dividend
+HISTORY_DAYS = 400            # days: dividends paid in this window kept (eq_dividends_history.csv), for the
+                              # stocks whose projections do not reach a year (last year's dividends repeated)
 # not regular cash dividends: stock events, and special (extraordinary) cash dividends, for which the exchanges adjust
 # the listed options (strike, multiplier) and OTC terms usually do the same: they do not lower the forward
 NON_CASH = ("split", "stock", "spinoff", "spin-off", "rights", "special")
@@ -46,6 +48,51 @@ def index_dividends(source, bbg: str, field: str, today: date, years: float) -> 
         if d > today and float(points) > 0:
             out.append((d, float(points)))
     return out
+
+
+FUTURES_FIELDS = ["LAST_TRADEABLE_DT", "PX_BID", "PX_ASK", "PX_SETTLE", "OPEN_INT", "FUT_CONT_SIZE"]
+FUTURES_COLUMNS = ["ticker", "ccy", "contract", "period_start", "period_end", "bid", "ask", "settle", "open_interest",
+                   "multiplier", "realized"]
+
+
+def _third_friday(year: int, month: int) -> date:
+    first = date(year, month, 1)
+    return first + timedelta(days=(4 - first.weekday()) % 7 + 14)
+
+
+def _number(value):
+    return None if value in ("", None) or pd.isna(value) else float(value)
+
+
+def dividend_futures(source, code: str, ccy: str, chain: str, realized: str, today: date) -> list[dict]:
+    """The annual (December) dividend futures of an equity index: the chain of *chain* (``FUT_CHAIN``), the contracts
+    expiring in December after *today*, each on the dividends with ex-date after the previous December expiry (third
+    Friday) up to its own; bid, ask, settlement, open interest, multiplier, and for the current period the dividends
+    already paid (*realized*, the index of the period's paid dividends in points). Quarterly contracts dropped."""
+    members = source.bulk(chain, "FUT_CHAIN")
+    if members.empty:
+        return []
+    tickers = [str(t).strip() for t in members.iloc[:, 0] if str(t).strip()]
+    ref = source.reference(tickers, FUTURES_FIELDS)
+    paid = None
+    if realized:
+        paid = _number(source.reference([realized], ["PX_LAST"]).loc[realized, "PX_LAST"])
+    rows = []
+    for t in tickers:
+        expiry = ref.loc[t, "LAST_TRADEABLE_DT"]
+        if expiry in ("", None) or pd.isna(expiry):
+            continue
+        expiry = _to_date(expiry)
+        if expiry.month != 12 or expiry <= today:
+            continue
+        start = _third_friday(expiry.year - 1, 12)
+        rows.append({"ticker": code, "ccy": ccy, "contract": t, "period_start": start.isoformat(),
+                     "period_end": expiry.isoformat(), "bid": _number(ref.loc[t, "PX_BID"]),
+                     "ask": _number(ref.loc[t, "PX_ASK"]), "settle": _number(ref.loc[t, "PX_SETTLE"]),
+                     "open_interest": _number(ref.loc[t, "OPEN_INT"]),
+                     "multiplier": _number(ref.loc[t, "FUT_CONT_SIZE"]),
+                     "realized": paid if start < today <= expiry else None})
+    return sorted(rows, key=lambda r: r["period_end"])
 
 
 def _months(tenor: str) -> int:
@@ -81,12 +128,13 @@ def curve_quotes(source, curves: list[Curve], field: str) -> pd.DataFrame:
 
 def build_tables(source, universe: list[Instrument], fields: dict, today: date, history: pd.DataFrame,
                  correlation, curves: list[Curve] = (), options: dict = None,
-                 cache_dir: Path = None, fx_vol: dict = None) -> dict[str, pd.DataFrame]:
+                 cache_dir: Path = None, fx_vol: dict = None, futures: dict = None) -> dict[str, pd.DataFrame]:
     """Snapshot tables of *universe* on *today* (``{file name: frame}``); with *options* (the ``options`` block of
     the settings) also ``eq_option_quotes.csv`` (chains cached in *cache_dir*). *correlation*: the ``correlation``
     block of the settings (``frequency``, ``window``, ``percentile``: :func:`rolling_correlations`), or a number of
     daily returns (the last ones, :func:`correlations`)."""
     tickers = [i.bbg for i in universe]
+    print("step: spots and dividends", flush=True)
     ref = source.reference(tickers, [fields["price"], fields["currency"], fields["name"], fields["last_update"]])
     tables: dict[str, pd.DataFrame] = {}
 
@@ -96,7 +144,7 @@ def build_tables(source, universe: list[Instrument], fields: dict, today: date, 
         [{"ticker": i.code, "ccy": currency[i.bbg], "spot": float(ref.loc[i.bbg, fields["price"]]), "repo": None,
           "div_yield": None} for i in equities], columns=["ticker", "ccy", "spot", "repo", "div_yield"])
 
-    rows = []
+    rows, paid = [], []
     for i in equities:
         if i.bbg.endswith(" Index"):                     # equity index: weekly projected dividends in points
             if fields.get("index_dividends"):
@@ -115,12 +163,15 @@ def build_tables(source, universe: list[Instrument], fields: dict, today: date, 
                         or any(w in kind.lower() for w in NON_CASH):
                     continue
                 ex = _to_date(ex)
+                pay = r.get("Payable Date")
+                pay = _to_date(pay) if pay not in ("", None) and not pd.isna(pay) else ex
+                row = {"ticker": i.code, "ccy": currency[i.bbg], "ex_date": ex.isoformat(),
+                       "pay_date": pay.isoformat(), "amount": float(amount)}
                 if ex > today and float(amount) > 0:
-                    pay = r.get("Payable Date")
-                    pay = _to_date(pay) if pay not in ("", None) and not pd.isna(pay) else ex
                     declared.append(ex)
-                    rows.append({"ticker": i.code, "ccy": currency[i.bbg], "ex_date": ex.isoformat(),
-                                 "pay_date": pay.isoformat(), "amount": float(amount)})
+                    rows.append(row)
+                elif today - timedelta(days=HISTORY_DAYS) < ex <= today and float(amount) > 0:
+                    paid.append(row)
         div = source.bulk(i.bbg, fields["dividends"])
         if div.empty:
             continue
@@ -137,6 +188,16 @@ def build_tables(source, universe: list[Instrument], fields: dict, today: date, 
                              "pay_date": ex.isoformat(), "amount": float(r[amount_col])})
     rows.sort(key=lambda r: (r["ticker"], r["ex_date"]))
     tables["eq_dividends.csv"] = pd.DataFrame(rows, columns=["ticker", "ccy", "ex_date", "pay_date", "amount"])
+    paid.sort(key=lambda r: (r["ticker"], r["ex_date"]))
+    tables["eq_dividends_history.csv"] = pd.DataFrame(paid, columns=["ticker", "ccy", "ex_date", "pay_date", "amount"])
+    if futures:                                          # equity indices: listed annual dividend futures
+        print("step: dividend futures", flush=True)
+        fut_rows = []
+        for i in equities:
+            spec = futures.get(i.bbg)
+            if spec:
+                fut_rows += dividend_futures(source, i.code, currency[i.bbg], spec["chain"], spec.get("realized"), today)
+        tables["eq_dividend_futures.csv"] = pd.DataFrame(fut_rows, columns=FUTURES_COLUMNS)
 
     tables["fx_spot.csv"] = pd.DataFrame(
         [{"base": i.fx_base, "quote": i.fx_quote, "spot": float(ref.loc[i.bbg, fields["price"]])}
@@ -148,6 +209,7 @@ def build_tables(source, universe: list[Instrument], fields: dict, today: date, 
          for i in universe if i.kind == "fixing"], columns=["index", "ccy", "fixing_date", "value", "bloomberg"])
 
     if curves:
+        print("step: curve quotes", flush=True)
         tables["ir_quotes.csv"] = curve_quotes(source, list(curves), fields["curve_rates"])
 
     if options and equities:
@@ -158,6 +220,7 @@ def build_tables(source, universe: list[Instrument], fields: dict, today: date, 
                                                               tables["eq_dividends.csv"], rates, options,
                                                               Path(cache_dir), today, history)
 
+    print("step: correlations and FX vols", flush=True)
     tables.update(cross_tables(history, [(i, currency[i.bbg]) for i in equities],
                                [(i, float(ref.loc[i.bbg, fields["price"]])) for i in universe if i.kind == "fx"],
                                today, correlation, fx_vol))
@@ -209,11 +272,12 @@ def run(source, universe: list[Instrument], settings: dict, base: Path, now: dat
     for in a selected download (recorded in ``snapshot_info.json``)."""
     fields, out = settings["fields"], settings["output"]
     priced = [i.bbg for i in universe if i.kind in ("equity", "fx")]
+    print("step: price history", flush=True)
     history = update_history(Path(base) / out["history"] / "prices.parquet", source, priced, fields["price"],
                              settings["history"]["years"], now.date())
     tables = build_tables(source, universe, fields, now.date(), history, settings["correlation"],
                           curves, settings.get("options"), Path(base) / out.get("cache", "cache") / "option_chains",
-                          fx_vol=settings.get("fx_vol"))
+                          fx_vol=settings.get("fx_vol"), futures=settings.get("dividend_futures"))
     info = {"created": now.isoformat(timespec="seconds"), "source": type(source).__name__,
             "universe": [i.bbg for i in universe], "fields": fields,
             "history": {"rows": int(len(history)), "first": str(history["date"].min().date()) if len(history) else None},
@@ -225,4 +289,5 @@ def run(source, universe: list[Instrument], settings: dict, base: Path, now: dat
             "missing": "ir_vol: from the internal service (not yet); fx_vol: historical, flat (implied FX vols not yet); curves: quotes only (ir_quotes.csv), "
                        "bootstrapped by tQuant; eq_vol / eq_repo: from the option quotes (eq_option_quotes.csv), "
                        "built by tQuant"}
+    print("step: writing the snapshot", flush=True)
     return write_snapshot(Path(base) / out["snapshots"], tables, info, now)

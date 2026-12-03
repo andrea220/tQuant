@@ -42,7 +42,6 @@
         <div id="uv-table" class="hscroll" style="margin-top: 14px"></div>
         <div id="uv-table2" class="hscroll" style="margin-top: 14px"></div>
         <p id="uv-note" class="note"></p>
-        <pre id="dl-log" class="log hidden"></pre>
       </div>
 
     </main>
@@ -64,6 +63,22 @@
       <div class="form-row" style="margin-top: 16px">
         <button id="ns-start" class="compact" style="margin: 0">Start</button>
         <span id="ns-msg" class="muted"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- the progress of a download: its stages, what it is doing, the result; closed by the user once done -->
+  <div class="modal hidden" id="dl-progress">
+    <div class="modal-box panel dl-progress-box" role="dialog" aria-modal="true" aria-labelledby="dlp-title">
+      <div class="modal-head"><h2 id="dlp-title">Creating the snapshot</h2></div>
+      <p id="dlp-what" class="muted"></p>
+      <ol id="dlp-stages" class="stages"></ol>
+      <p id="dlp-activity" class="dlp-activity"></p>
+      <div id="dlp-result" class="dlp-result hidden"></div>
+      <details id="dlp-details"><summary class="muted">Log</summary><pre id="dlp-log" class="log"></pre></details>
+      <div class="form-row" style="margin-top: 16px">
+        <button id="dlp-close" class="compact" style="margin: 0">Hide</button>
+        <span id="dlp-note" class="muted"></span>
       </div>
     </div>
   </div>

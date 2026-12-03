@@ -16,7 +16,9 @@ from scipy.stats import norm
 from tensorquant.calibration.equityvol import (GRID_MONEYNESS, GRID_TENORS, LognormalMixture, _carry_smile, _smile_w,
                                                _wing_spec,
                                                listed_tenors,
-                                               black_implied_vol, build_equity_vol, calibrate_snapshot_vols, implied_spot,
+                                               black_implied_vol, build_dividends, build_equity_vol,
+                                               dividend_futures_prices, futures_index_dividends,
+                                               calibrate_snapshot_vols, implied_spot,
                                                extrapolate_dividends, implied_forward,
                                                implied_repo_curve, implied_volatility)
 from tensorquant.markethandles.dividendcurve import DividendCurve
@@ -559,7 +561,8 @@ class TestSnapshotVols(unittest.TestCase):
             folder = make_market(0.0).to_folder(tmp, "1200")
             pd.concat([frame, bad]).to_csv(folder / "eq_option_quotes.csv", index=False)
             written = calibrate_snapshot_vols(folder)
-            self.assertEqual(written, ["eq_vol.csv", "eq_repo.csv", "eq_vol_calibration.csv", "eq_vol_quotes.csv"])
+            self.assertEqual(written, ["eq_vol.csv", "eq_repo.csv", "eq_vol_calibration.csv", "eq_vol_quotes.csv",
+                                   "eq_dividends_download.csv", "eq_dividends.csv"])       # dividends to 10 years
             qv = pd.read_csv(folder / "eq_vol_quotes.csv")
             x = qv[(qv["ticker"] == "X") & qv["used"]]
             self.assertTrue((x["iv_bid"] <= x["iv_mid"] + 1e-12).all() and (x["iv_mid"] <= x["iv_ask"] + 1e-12).all())
@@ -680,7 +683,7 @@ class TestDividendExtrapolation(unittest.TestCase):
     def test_index_snapshot(self):
         """An index of the snapshot (``Index`` ticker in ``snapshot_info.json``): dividends to 10 years written with
         ``source`` = extrapolated, the forward of the listed expiries unchanged (the repo absorbs nothing more), and a
-        rerun gives the same file; a single stock is left as it is."""
+        rerun gives the same file; a single stock gets the same extrapolation (the default rule)."""
         frame = quotes("European")
         frame = frame.assign(ticker="X", ccy="EUR", expiry=[e.isoformat() for e in frame["expiry"]],
                              last=np.nan, quote_date=EVAL_DATE.isoformat(), ref_spot=S0, spot_source="snapshot")
@@ -707,10 +710,84 @@ class TestDividendExtrapolation(unittest.TestCase):
                                        delta=1e-6 * S0)
             calibrate_snapshot_vols(folder)                                      # rerun: same dividends
             pd.testing.assert_frame_equal(pd.read_csv(folder / "eq_dividends.csv"), first)
-        with tempfile.TemporaryDirectory() as tmp:                               # no snapshot_info: not an index
+        with tempfile.TemporaryDirectory() as tmp:                               # no snapshot_info: a single stock
             folder = make_market(0.0).to_folder(tmp, "1200")
             frame.to_csv(folder / "eq_option_quotes.csv", index=False)
-            self.assertNotIn("eq_dividends.csv", calibrate_snapshot_vols(folder))
+            self.assertIn("eq_dividends.csv", calibrate_snapshot_vols(folder))
+            stock = pd.read_csv(folder / "eq_dividends.csv")
+            pd.testing.assert_frame_equal(stock, first)                        # projections to the cutoff: same
+
+
+class TestDefaultDividends(unittest.TestCase):
+    """``build_dividends`` for a single stock: the downloaded dividends kept, last year's dividends repeated when the
+    projections do not reach a year, a constant yield to 10 years."""
+
+    def setUp(self):
+        tq.Settings.evaluation_date = EVAL_DATE
+        self.eq = make_market(0.0).get_equity("X")             # semiannual dividends to 2028-03-15
+
+    def short(self, ex_dates, amounts):
+        """X with only these downloaded dividends."""
+        return MarketEnvironment(market={
+            "IR:EUR:ESTR:SPOT": self.eq.discount_curve, "EQ:EUR:X:SPOT": S0, "EQ:EUR:X:REPO": 0.0,
+            "EQ:EUR:X:DIV": DividendCurve(reference_date=EVAL_DATE, ex_dates=ex_dates, amounts=amounts,
+                                          currency=Currency.EUR, daycounter_convention=A365)}).get_equity("X")
+
+    def test_projections_kept_then_constant_yield(self):
+        """Projections beyond a year: all kept, no history used, then the extrapolation of ``extrapolate_dividends``
+        (repo 0 without quotes, the repo of the options with them)."""
+        history = pd.DataFrame({"ex_date": ["2025-09-15"], "pay_date": ["2025-09-15"], "amount": [1.1]})
+        out = build_dividends(self.eq, history=history)
+        self.assertEqual(out.loc[out["source"] == "download", "ex_date"].tolist(), EX_DATES)
+        self.assertNotIn("historical", set(out["source"]))
+        extra = extrapolate_dividends(self.eq, 10.0, 0.0)
+        np.testing.assert_allclose(out.loc[out["source"] == "extrapolated", "amount"].to_numpy(),
+                                   extra["amount"].to_numpy(), rtol=1e-12)
+        self.assertEqual(out.attrs["repo"], 0.0)
+        self.assertLessEqual(max(out["ex_date"]), date(2036, 5, 15))
+        with_quotes = build_dividends(self.eq, quotes("European"))
+        self.assertNotAlmostEqual(with_quotes.attrs["repo"], 0.0)               # the repo of the options held
+        self.assertEqual(with_quotes.loc[with_quotes["source"] == "download", "ex_date"].tolist(), EX_DATES)
+
+    def test_last_year_repeated(self):
+        """One projected dividend (2026-09-15): last year's dividends repeated one year later, the one within 30
+        days of the projection dropped (the same dividend), then the constant yield from that year."""
+        eq = self.short([date(2026, 9, 15)], [1.2])
+        history = pd.DataFrame({"ex_date": ["2025-09-12", "2026-03-16", "2025-01-10"],
+                                "pay_date": ["2025-09-20", "2026-03-20", "2025-01-15"], "amount": [1.1, 1.15, 0.9]})
+        out = build_dividends(eq, history=history)
+        hist = out[out["source"] == "historical"]
+        self.assertEqual(hist["ex_date"].tolist(), [date(2027, 3, 16)])    # 2025-09 repeated = projected; 2025-01 old
+        self.assertEqual(hist["pay_date"].tolist(), [date(2027, 3, 20)])
+        self.assertEqual(hist["amount"].tolist(), [1.15])
+        extra = out[out["source"] == "extrapolated"]
+        self.assertEqual(sorted({(d.month, d.day) for d in extra["ex_date"]}), [(3, 16), (9, 15)])
+        self.assertEqual(min(extra["ex_date"]), date(2027, 9, 15))
+        self.assertTrue(out["ex_date"].is_monotonic_increasing)
+
+    def test_drifting_calendar_not_doubled(self):
+        """Quarterly projections whose ex-dates drift by a few days a year (2027-08-13, 2028-08-11): last year's
+        version of the last dividend is not in the repeated year, so no extrapolated dividend lands next to it, and
+        the extrapolation stays quarterly."""
+        ex = [date(2027, 8, 13), date(2027, 11, 9), date(2028, 2, 12), date(2028, 5, 12), date(2028, 8, 11)]
+        out = build_dividends(self.short(ex, [0.43, 0.43, 0.43, 0.45, 0.45]))
+        extra = out[out["source"] == "extrapolated"]
+        self.assertEqual(min(extra["ex_date"]), date(2028, 11, 9))
+        gaps = np.diff(pd.to_datetime(out["ex_date"]).to_numpy()).astype("timedelta64[D]").astype(int)
+        self.assertGreater(gaps.min(), 80)
+        per_year = extra.groupby([d.year for d in extra["ex_date"]]).size()
+        self.assertTrue((per_year.loc[2029:2035] == 4).all())
+
+    def test_nothing(self):
+        """No dividend downloaded nor paid: nothing (a warning in the report: ``div_sources`` none)."""
+        no_div = MarketEnvironment(market={"IR:EUR:ESTR:SPOT": self.eq.discount_curve,
+                                           "EQ:EUR:Y:SPOT": S0}).get_equity("Y")
+        self.assertEqual(len(build_dividends(no_div)), 0)
+        only_history = build_dividends(no_div, history=pd.DataFrame(
+            {"ex_date": ["2025-11-15"], "pay_date": ["2025-11-20"], "amount": [2.0]}))
+        self.assertEqual(only_history.loc[only_history["source"] == "historical", "ex_date"].tolist(),
+                         [date(2026, 11, 15)])
+        self.assertGreater(int((only_history["source"] == "extrapolated").sum()), 8)  # yearly to 2036
 
 
 class TestImpliedIndexDividends(unittest.TestCase):
@@ -774,6 +851,117 @@ class TestImpliedIndexDividends(unittest.TestCase):
             self.assertAlmostEqual(float(report["div_repo_held"].iloc[0]), self.TRUE_REPO, delta=1e-6)
             repo = pd.read_csv(folder / "eq_repo.csv")
             np.testing.assert_allclose(repo["rate"], self.TRUE_REPO, atol=1e-6)      # flat at every expiry
+            first = pd.read_csv(folder / "eq_dividends.csv")
+            calibrate_snapshot_vols(folder)                                           # rerun: same dividends
+            pd.testing.assert_frame_equal(pd.read_csv(folder / "eq_dividends.csv"), first)
+
+
+
+class TestFuturesIndexDividends(unittest.TestCase):
+    """Index dividends from listed annual dividend futures: each period sums to its contract, with the shape of the
+    projections; the current period less the paid dividends; the repo then implied expiry by expiry."""
+
+    PERIODS = [(date(2025, 12, 19), date(2026, 12, 18)), (date(2026, 12, 18), date(2027, 12, 17)),
+               (date(2027, 12, 17), date(2028, 12, 15)), (date(2028, 12, 15), date(2029, 12, 21)),
+               (date(2029, 12, 21), date(2030, 12, 20)), (date(2030, 12, 20), date(2031, 12, 19))]
+    TRUE_REPO = [0.002, 0.004, 0.005, 0.007, 0.008]          # zero repo rates at the five yearly expiries
+    PAID = 1.5                                               # dividends of the current period already paid
+
+    def setUp(self):
+        tq.Settings.evaluation_date = EVAL_DATE
+
+    @staticmethod
+    def ex_dates(until):
+        return TestImpliedIndexDividends.ex_dates(until)
+
+    def futures(self, dates, amounts, oi=1000.0):
+        """Rows of eq_dividend_futures.csv priced on the true dividends (mid = price, spread 0.02)."""
+        rows = []
+        for n, (start, end) in enumerate(self.PERIODS):
+            points = sum(a for d, a in zip(dates, amounts) if start < d <= end) + (self.PAID if n == 0 else 0.0)
+            rows.append({"ticker": "X", "ccy": "EUR", "contract": f"F{n}", "period_start": start.isoformat(),
+                         "period_end": end.isoformat(), "bid": points - 0.01, "ask": points + 0.01, "settle": points,
+                         "open_interest": oi, "multiplier": 100.0, "realized": self.PAID if n == 0 else np.nan})
+        return pd.DataFrame(rows)
+
+    def equity(self, dates, amounts):
+        return TestImpliedIndexDividends().market(dates, amounts, 0.0).get_equity("X")
+
+    def test_periods_sum_to_the_futures(self):
+        """Projections +30% and missing beyond 3 years: every period sums to its future (1e-12), the dividends are
+        the true ones (the shape of equal quarterly projections, repeated beyond them), the current period is the
+        price less the paid dividends, then a constant yield."""
+        true_dates = self.ex_dates(date(2032, 5, 15))
+        fut = self.futures(true_dates, [0.8] * len(true_dates))
+        bbg_dates = self.ex_dates(date(2029, 5, 15))
+        eq = self.equity(bbg_dates, [1.04] * len(bbg_dates))
+        out = futures_index_dividends(eq, fut)
+        self.assertEqual(set(out["source"]), {"futures", "extrapolated"})
+        used = out[out["source"] == "futures"]
+        self.assertEqual(list(used["ex_date"]), [d for d in true_dates if d <= self.PERIODS[-1][1]])
+        np.testing.assert_allclose(used["amount"], 0.8, rtol=1e-12)
+        for x in out.attrs["futures"]:
+            start, end = date.fromisoformat(x["period_start"]), date.fromisoformat(x["period_end"])
+            total = used[(used["ex_date"] > start) & (used["ex_date"] <= end)]["amount"].sum()
+            self.assertAlmostEqual(total, x["points"], delta=1e-12)
+        self.assertAlmostEqual(out.attrs["futures"][0]["points"], out.attrs["futures"][0]["price"] - self.PAID,
+                               delta=1e-12)
+        self.assertEqual(out.attrs["futures_to"], self.PERIODS[-1][1])
+        self.assertTrue((out.loc[out["source"] == "extrapolated", "ex_date"] > self.PERIODS[-1][1]).all())
+
+    def test_prices_and_fallbacks(self):
+        """Mid within 5%, else the settlement; no open interest: dropped (the futures stop at the gap); the current
+        period without the paid dividends keeps its projections; without projections, no futures dividends."""
+        dates = self.ex_dates(date(2032, 5, 15))
+        fut = self.futures(dates, [0.8] * len(dates))
+        fut.loc[1, ["bid", "ask"]] = [3.0, 3.6]                                     # wide: the settlement
+        prices = dividend_futures_prices(fut)
+        self.assertEqual(list(prices["price_source"][:3]), ["mid", "settle", "mid"])
+        fut.loc[3, "open_interest"] = 0.0                                            # dropped: a gap after F2
+        fut.loc[0, "realized"] = np.nan
+        eq = self.equity(dates, [0.8] * len(dates))
+        out = futures_index_dividends(eq, fut)
+        self.assertEqual(out.attrs["futures_to"], self.PERIODS[2][1])
+        current = out[out["ex_date"] <= self.PERIODS[0][1]]
+        self.assertEqual(set(current["source"]), {"download"})                     # projections kept
+        self.assertTrue((out.loc[out["ex_date"] > self.PERIODS[2][1], "source"] == "extrapolated").all())
+        no_div = MarketEnvironment(market={"IR:EUR:ESTR:SPOT": eq.discount_curve, "EQ:EUR:Y:SPOT": S0}).get_equity("Y")
+        self.assertEqual(len(futures_index_dividends(no_div, fut)), 0)
+
+    def test_snapshot_repo_implied_by_expiry(self):
+        """A snapshot index with futures priced on the true dividends and options on a true repo curve: the true
+        dividends, and the repo of every expiry recovered (not held), the futures in the report."""
+        true_dates = self.ex_dates(date(2032, 5, 15))
+        expiries = TestImpliedIndexDividends.EXPIRIES
+        market = TestImpliedIndexDividends().market
+        truth = market(true_dates, [0.8] * len(true_dates), RateCurve(EVAL_DATE, expiries, self.TRUE_REPO, "LINEAR", A365))
+        rows = []
+        for expiry in expiries:
+            for k in (85.0, 95.0, 100.0, 105.0, 115.0):
+                for cp in ("C", "P"):
+                    opt = tq.VanillaOption(Currency.EUR, EVAL_DATE, expiry,
+                                           tq.OptionType.Call if cp == "C" else tq.OptionType.Put, k, underlying="X")
+                    tq.BlackScholesPricer().price(opt, truth)
+                    p = float(opt.price)
+                    rows.append({"ticker": "X", "ccy": "EUR", "expiry": expiry.isoformat(), "strike": k,
+                                 "option_type": cp, "exercise": "European", "bid": p - 0.01, "ask": p + 0.01,
+                                 "last": np.nan, "quote_date": EVAL_DATE.isoformat(), "ref_spot": S0,
+                                 "spot_source": "snapshot"})
+        bbg_dates = self.ex_dates(date(2029, 5, 15))
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = market(bbg_dates, [1.04] * len(bbg_dates), 0.0).to_folder(tmp, "1200")   # projections +30%
+            pd.DataFrame(rows).to_csv(folder / "eq_option_quotes.csv", index=False)
+            self.futures(true_dates, [0.8] * len(true_dates)).to_csv(folder / "eq_dividend_futures.csv", index=False)
+            (folder / "snapshot_info.json").write_text(json.dumps({"universe": ["X Index"]}))
+            calibrate_snapshot_vols(folder)
+            divs = pd.read_csv(folder / "eq_dividends.csv")
+            self.assertEqual(set(divs["source"]), {"futures", "extrapolated"})
+            np.testing.assert_allclose(divs.loc[divs["source"] == "futures", "amount"], 0.8, rtol=1e-12)
+            repo = pd.read_csv(folder / "eq_repo.csv")
+            np.testing.assert_allclose(repo["rate"], self.TRUE_REPO, atol=1e-6)
+            report = pd.read_csv(folder / "eq_vol_calibration.csv")
+            self.assertEqual(report["div_futures_to"].iloc[0], self.PERIODS[-1][1].isoformat())
+            self.assertEqual(len(json.loads(report["div_futures"].iloc[0])), len(self.PERIODS))
             first = pd.read_csv(folder / "eq_dividends.csv")
             calibrate_snapshot_vols(folder)                                           # rerun: same dividends
             pd.testing.assert_frame_equal(pd.read_csv(folder / "eq_dividends.csv"), first)

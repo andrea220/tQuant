@@ -246,8 +246,29 @@ and the increase between two expiries is spread over the dividend dates of the p
 forecasts (their last year repeated: the May peak of the European index). Past the last quoted expiry the dividends are
 extrapolated to ten years at a constant yield: the last year repeated, each dividend keeping the yield of the one it
 repeats on the forward just before its ex-date, $D(t + n) = D(t)\,F(t + n)/F(t)$, with the repo held. The repo is then
-implied from the options as above, flat at $q_0$ beyond the two years. Index dividend futures, when available, give the
-same market dividends directly.
+implied from the options as above, flat at $q_0$ beyond the two years. This is the fallback of an index without
+dividend futures (next paragraph).
+
+\paragraph{Index dividends from dividend futures.} A listed annual dividend future settles on the dividends of the
+index with ex-date in its year (from the previous December expiry to its own), in index points, undiscounted; the
+contracts cover about ten years. Its price is the market's expectation of those dividends: each contract's points are
+spread over the dividend dates of its period with the shape of the forecasts (weekly points; beyond them their last
+year repeated, the seasonality) and scaled to sum to the price; the current period takes the price less the dividends
+already paid (the index of the period's paid dividends). Price: the mid when the bid / ask spread is within 5\% of it,
+else the settlement; a contract without open interest is dropped, and the futures stop at the first gap. Beyond the last
+contract, the constant yield of the default rule below. With the dividends from the market, the options give the repo
+expiry by expiry (not held), as for a single stock.
+
+\paragraph{Dividends of every underlying: the default rule.} The dividends reach ten years for every underlying, by
+sources in order of priority on the ex-dates: declared, then (indices) dividend futures, then forecast, then (indices
+without futures) implied by the options as above, then extrapolated at a constant yield. For a single stock or a fund every forecast is kept and the options give
+the repo, not the dividends: a stock's repo can go special, and holding it would put a change of the borrow cost into
+the dividends. When the forecasts do not reach one year, the dividends paid in the last year are repeated one year
+later (except one within 30 days of a forecast, the same dividend). From the last year of these, the dividends are
+extrapolated as for an index, $D(t + n) = D(t)\,F(t + n)/F(t)$, each keeping the yield of the one it repeats, with the
+repo held at the level implied at the last listed expiry within the known dividends. A constant yield makes the
+dividends follow the forward: no growth parameter, and never a dividend large against the price that pays it, as a
+constant cash amount would be on a falling forward.
 
 \paragraph{The smile model: a mixture of lognormals with a default mass.} Each expiry needs the distribution of
 the price $S_T$ at the expiry: it gives the price of every option of the expiry, hence a vol at every strike (the
