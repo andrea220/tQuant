@@ -483,6 +483,16 @@ DIVIDEND_YEARS = 10.0        # every underlying: dividends extrapolated at a con
 DIVIDEND_KEEP_YEARS = 2.0    # equity indices: projected dividends kept to this horizon, implied by the options beyond
 HISTORY_WINDOW = 30          # days: a dividend of last year repeated within this of a projected one is that dividend
 FUTURES_MAX_SPREAD = 0.05    # dividend futures: the mid when bid / ask are within this fraction of it, else settlement
+REPO_MAX_HALF_WIDTH = 0.002  # index repo pillar: half the repo range of the forward bid / ask (ln(F_ask / F_bid) / 2T)
+
+
+def _repo_half_width(res, t: float) -> float:
+    """Half the range of the zero repo rate given by the forward bid / ask of an expiry, ``ln(F_ask / F_bid) / 2T``
+    (0 when the range is not known, e.g. settlement prices)."""
+    bid, ask = res.get("forward_bid"), res.get("forward_ask")
+    if bid is None or ask is None or not (np.isfinite(bid) and np.isfinite(ask)) or bid <= 0 or ask <= 0:
+        return 0.0
+    return float(abs(np.log(ask / bid)) / (2.0 * t))
 
 
 def listed_tenors(times, max_years: float = 6.0) -> list:
@@ -796,7 +806,8 @@ class SmileSurface:
 
 def build_equity_vol(equity: Equity, quotes: pd.DataFrame, dividend_model: str = "continuous", n: int = 4,
                      settlement_weight: float = 0.25, min_quotes: int = MIN_QUOTES, min_repo_days: int = 30, tenors=None,
-                     moneyness=GRID_MONEYNESS) -> tuple[VolatilitySurface, RateCurve, pd.DataFrame]:
+                     moneyness=GRID_MONEYNESS,
+                     max_repo_width: Optional[float] = None) -> tuple[VolatilitySurface, RateCurve, pd.DataFrame]:
     """Implied vol surface and repo term structure of *equity* from its listed option quotes.
 
     Args:
@@ -811,11 +822,17 @@ def build_equity_vol(equity: Equity, quotes: pd.DataFrame, dividend_model: str =
             large rate over a few days); their smiles keep their own implied forward.
         tenors: Maturities of the output grid (years); default :func:`listed_tenors` of the calibrated expiries.
         moneyness: Strikes of the output grid as fractions of the spot.
+        max_repo_width (float, optional): An expiry is a repo pillar only if the forward bid / ask fixes its repo
+            within +- this (half of ``ln(F_ask / F_bid) / T``): long expiries with wide quotes (SPX beyond 3 years,
+            +-0.75%) are left out, the repo flat beyond the last pillar; their smiles stay in the surface. When no
+            expiry qualifies, the narrowest one. ``None`` (default): every expiry; the snapshot calibration uses
+            ``REPO_MAX_HALF_WIDTH`` (0.2%) for the indices (single stocks: wider forwards, every expiry kept).
 
     Returns:
         tuple: :class:`VolatilitySurface` (``tenors`` x ``moneyness`` x spot, ACT/365), repo :class:`RateCurve`
-        (zero repo rates at the calibrated expiries from ``min_repo_days``) and the report (one row per expiry: ``expiry``, ``t``,
-        ``forward``, ``repo``, ``forward_bid`` / ``forward_ask``, ``quotes``, ``source`` (market / settlement),
+        (zero repo rates at the calibrated expiries from ``min_repo_days``, within ``max_repo_width``) and the report (one row per expiry: ``expiry``, ``t``,
+        ``forward``, ``repo``, ``forward_bid`` / ``forward_ask``, ``repo_width`` (half range of the repo),
+        ``repo_pillar``, ``quotes``, ``source`` (market / settlement),
         ``k_lo`` / ``k_hi`` (log forward moneyness of the outermost quotes used: the mixture inside, the wings
         beyond), ``smile_from`` (an expiry with a wing free of quotes: the expiry whose smile guides it),
         ``fit_rms`` (vol), ``atm_vol``, ``mixture``, ``quote_vols`` (per out-of-the-money quote: ``strike``,
@@ -880,7 +897,8 @@ def build_equity_vol(equity: Equity, quotes: pd.DataFrame, dividend_model: str =
                 pass
         x0 = mixture.params
         k_used = np.log(k[keep] / forward)                 # log forward moneyness of the quotes used
-        rows.append({"expiry": expiry, "t": t, **res, "quotes": int(keep.sum()), "source": source,
+        rows.append({"expiry": expiry, "t": t, **res, "repo_width": _repo_half_width(res, t),
+                     "quotes": int(keep.sum()), "source": source,
                      "k_lo": float(k_used.min()), "k_hi": float(k_used.max()),
                      "fit_rms": mixture.rms, "atm_vol": float(mixture.implied_vols(forward, [forward], t)[0]),
                      "mixture": mixture, "quote_vols": quote_vols.assign(model_vol=mixture.implied_vols(forward, k, t))})
@@ -889,8 +907,11 @@ def build_equity_vol(equity: Equity, quotes: pd.DataFrame, dividend_model: str =
     if good.empty:
         raise ValueError(f"No expiry of {equity.ticker} could be calibrated")
     reference = equity.discount_curve.reference_date
-    pillars = good[good["t"] >= min_repo_days / 365.0]
-    pillars = pillars if len(pillars) else good.iloc[-1:]
+    candidates = good[good["t"] >= min_repo_days / 365.0]
+    candidates = candidates if len(candidates) else good.iloc[-1:]
+    pillars = candidates if max_repo_width is None else candidates[candidates["repo_width"] <= max_repo_width + 1e-15]
+    pillars = pillars if len(pillars) else candidates.loc[[candidates["repo_width"].idxmin()]]
+    report["repo_pillar"] = report.index.isin(pillars.index)
     repo = RateCurve(reference, list(pillars["expiry"]), [float(z) for z in pillars["repo"]], "LINEAR",
                      DayCounterConvention.Actual365)
 
@@ -1093,7 +1114,7 @@ def implied_index_dividends(equity: Equity, quotes: pd.DataFrame, keep_years: fl
         return _with_dividends(equity, items)
 
     view_kept = with_dividends(kept)
-    repo = _projected_repo(view_kept, quotes, cutoff, min_repo_days)
+    repo = _projected_repo(view_kept, quotes, cutoff, min_repo_days, REPO_MAX_HALF_WIDTH)
     listed = _listed_forwards(view_kept, quotes, cutoff)
     rows = [{"ex_date": e, "pay_date": p, "amount": a, "source": "download"} for e, p, a in kept]
     implied_report = []
@@ -1253,7 +1274,8 @@ def futures_index_dividends(equity: Equity, futures: pd.DataFrame, quotes: Optio
         return pd.DataFrame(columns=columns)
     view = _with_dividends(equity, items)
     last = max(e for e, _, _ in items) if items else reference
-    repo = _projected_repo(view, quotes, last, min_repo_days) if quotes is not None and len(quotes) else 0.0
+    repo = (_projected_repo(view, quotes, last, min_repo_days, REPO_MAX_HALF_WIDTH)
+            if quotes is not None and len(quotes) else 0.0)
     extra = extrapolate_dividends(view, years, repo) if items else pd.DataFrame(columns=columns[:3])
     rows += [{"ex_date": x["ex_date"], "pay_date": x["pay_date"], "amount": float(x["amount"]),
               "source": "extrapolated"} for x in extra.to_dict("records")]
@@ -1338,8 +1360,11 @@ def build_dividends(equity: Equity, quotes: Optional[pd.DataFrame] = None, index
     return out
 
 
-def _projected_repo(equity: Equity, quotes: pd.DataFrame, last: date, min_days: int = 30) -> float:
-    """Repo implied by the options at the last listed expiry within the projected dividends (from *min_days*), with
+def _projected_repo(equity: Equity, quotes: pd.DataFrame, last: date, min_days: int = 30,
+                    max_width: Optional[float] = None) -> float:
+    """Repo implied by the options at the last listed expiry within the projected dividends (from *min_days*) whose
+    forward bid / ask fixes the repo within +- *max_width* if given (as the repo pillars of :func:`build_equity_vol`;
+    indices), with
     the quotes of :func:`build_equity_vol` (two-sided, else the settlement prices); 0 if none."""
     q = _prepare_quotes(quotes)
     reference = equity.discount_curve.reference_date
@@ -1348,9 +1373,11 @@ def _projected_repo(equity: Equity, quotes: pd.DataFrame, last: date, min_days: 
         grp = q[q["expiry"] == expiry]
         market = grp[~grp["settlement"]]
         try:
-            return float(implied_forward(equity, expiry, market if len(market) else grp)["repo"])
+            res = implied_forward(equity, expiry, market if len(market) else grp)
         except ValueError:
             continue
+        if max_width is None or _repo_half_width(res, equity.year_fraction(expiry)) <= max_width + 1e-15:
+            return float(res["repo"])
     return 0.0
 
 
@@ -1462,7 +1489,8 @@ def calibrate_snapshot_vols(folder) -> list:
                                         div_futures=json.dumps(used.attrs["futures"]))
                     else:
                         info.update(div_sources="none")
-                surface, repo, report = build_equity_vol(view, grp)
+                surface, repo, report = build_equity_vol(view, grp,
+                                                         max_repo_width=REPO_MAX_HALF_WIDTH if index else None)
             except (ValueError, KeyError) as exc:
                 reports.append({**info, "error": str(exc)})
                 continue

@@ -248,11 +248,68 @@ function renderFit() {
   $("eq-fit-matrix").innerHTML = `${timeNote}<table class="fit-matrix"><thead>${head}</thead><tbody>${body}</tbody></table>`;
 }
 
+// ---------- equity: listed dividend futures (indices) ----------
+const shortDate = (iso) => {                                // "2027-12-17" -> "Dec-27"
+  const m = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${m[+iso.slice(5, 7) - 1]}-${iso.slice(2, 4)}`;
+};
+
+function openDivFutures() {
+  const f = state.divFutures;
+  if (!f) return;
+  $("eq-divfut-panel").classList.remove("hidden");
+  document.body.classList.add("modal-open");
+  $("eq-divfut-title").textContent = `${state.item}: dividend futures`;
+  const used = f.contracts.filter((c) => c.used);
+  const total = used.reduce((a, c) => a + c.points, 0);
+  const current = used.find((c) => c.realized !== null);
+  $("eq-divfut-cards").innerHTML = cards([
+    ["Contracts used", `${used.length} of ${f.contracts.length}`],
+    ["Futures to", f.futures_to ? shortDate(f.futures_to) : "none"],
+    ["Points to come (futures)", fmt(total, 2)],
+    ...(current ? [["Current period", `${fmt(current.realized, 2)} paid, ${fmt(current.points, 2)} to come`]] : [])]);
+  const label = (c) => shortDate(c.period_end);
+  const traces = [
+    { x: used.map(label), y: used.map((c) => c.realized || 0), type: "bar", name: "paid (current period)",
+      marker: { color: "#b8c0cc" } },
+    { x: used.map(label), y: used.map((c) => c.points), type: "bar", name: "futures (to come)",
+      marker: { color: "#1f4fa8" }, text: used.map((c) => `${c.contract.replace(/\s+Index$/, "")}<br>${fmt(c.price, 2)}`),
+      textposition: "inside", textangle: 0, insidetextanchor: "middle", textfont: { color: "#fff", size: 11 },
+      customdata: used.map((c) => `${c.contract}<br>price ${fmt(c.price, 2)} (${c.price_source})`),
+      hovertemplate: "%{customdata}<br>%{y:.2f} points to come<extra></extra>" },
+    { x: f.beyond.map(label), y: f.beyond.map((b) => b.points), type: "bar", name: "constant yield (beyond)",
+      marker: { color: "#9db6e4" } }];
+  const proj = used.filter((c) => c.projected !== null);
+  if (proj.length) {
+    traces.push({ x: proj.map(label), y: proj.map((c) => (c.realized || 0) + c.projected), mode: "markers",
+      name: "Bloomberg projections", marker: { color: "#c2362f", size: 9, symbol: "diamond" } });
+  }
+  plot("eq-divfut-chart", traces, "Dividends per futures period (index points)", "period end", "points",
+    { barmode: "stack", showlegend: true, legend: { orientation: "h", y: -0.2 }, uniformtext: { minsize: 9, mode: "hide" } });
+  $("eq-divfut-table").innerHTML = table([
+    ["Contract", (c) => c.contract], ["Period", (c) => `${c.period_start} → ${c.period_end}`],
+    ["Bid", (c) => fmt(c.bid, 2)], ["Ask", (c) => fmt(c.ask, 2)], ["Settle", (c) => fmt(c.settle, 2)],
+    ["Open interest", (c) => (c.open_interest === null ? "" : Math.round(c.open_interest).toLocaleString())],
+    ["Price", (c) => (c.used ? `${fmt(c.price, 2)} <span class="muted">${c.price_source}</span>`
+      : '<span class="muted">not used</span>')],
+    ["Paid", (c) => fmt(c.realized, 2)], ["Dividends to come", (c) => (c.used ? fmt(c.points, 2) : "")],
+    ["Projections", (c) => fmt(c.projected, 2)],
+    ["Futures − proj.", (c) => (c.used && c.projected !== null ? fmt(c.points - c.projected, 2) : "")]], f.contracts);
+}
+
+function closeDivFutures() {
+  $("eq-divfut-panel").classList.add("hidden");
+  document.body.classList.remove("modal-open");
+}
+
 // ---------- equity ----------
 function renderEquity(d) {
   $("eq-fit-panel").classList.add("hidden");               // the fit view belongs to the previous underlying
+  closeDivFutures();
   document.body.classList.remove("modal-open");
   state.fit = null;
+  state.divFutures = d.dividend_futures || null;
+  $("eq-divfut-open").classList.toggle("hidden", !state.divFutures);
   const s = d.summary;
   const items = [["Spot", fmt(s.spot, 2)], ["Currency", s.currency], ["Repo 1Y", pct(s.repo, 3) + "%"],
     ["Dividends", s.dividend_model]];
@@ -272,18 +329,29 @@ function renderEquity(d) {
   plot("eq-chart-forward", [{ x: fc.T, y: fc.forward, mode: "lines" },
     { x: [0, fc.T[fc.T.length - 1]], y: [s.spot, s.spot], mode: "lines", line: { dash: "dash", color: "#888" } }],
   "Forward", "T (years)", "");
-  plot("eq-chart-divyield", [{ x: fc.T, y: fc.implied_div_yield.map((v) => 100 * v), mode: "lines" }],
-    "Implied dividend yield", "T (years)", "%");
+  // implied dividend yield and repo on one chart (both zero rates to T, in %)
+  const carry = [{ x: fc.T, y: fc.implied_div_yield.map((v) => 100 * v), mode: "lines", name: "implied div yield",
+    line: { color: "#1f4fa8" } }];
   const r = d.repo;
   if (r) {
-    plot("eq-chart-repo", [{ x: r.grid.T, y: r.grid.rate.map((v) => 100 * v), mode: "lines", name: "zero repo" },
-      { x: r.pillars.map((p) => p.T), y: r.pillars.map((p) => 100 * p.rate), mode: "markers", name: "implied",
-        text: r.pillars.map((p) => p.date), marker: { size: 6 } }],
-    "Implied repo (zero rate to T)", "T (years)", "%");
+    const lastPillar = Math.max(...r.pillars.map((p) => p.T));
+    const quoted = r.grid.T.map((t, i) => [t, 100 * r.grid.rate[i]]).filter(([t]) => t <= lastPillar);
+    const flat = r.grid.T.map((t, i) => [t, 100 * r.grid.rate[i]]).filter(([t]) => t >= lastPillar);
+    quoted.push([lastPillar, flat.length ? flat[0][1] : quoted[quoted.length - 1][1]]);
+    flat.unshift(quoted[quoted.length - 1]);
+    carry.push({ x: quoted.map((p) => p[0]), y: quoted.map((p) => p[1]), mode: "lines", name: "implied repo",
+      line: { color: "#c2362f" } },
+    { x: flat.map((p) => p[0]), y: flat.map((p) => p[1]), mode: "lines", name: "repo beyond the last pillar (flat)",
+      line: { color: "#c2362f", dash: "dash" } },
+    { x: r.pillars.map((p) => p.T), y: r.pillars.map((p) => 100 * p.rate), mode: "markers", name: "repo pillars",
+      text: r.pillars.map((p) => p.date), marker: { size: 6, color: "#c2362f" } });
   } else {
-    Plotly.purge($("eq-chart-repo"));
-    $("eq-chart-repo").innerHTML = `<p class="muted">Flat repo (${pct(s.repo, 3)}%): no term structure in this snapshot.</p>`;
+    const last = fc.T[fc.T.length - 1];
+    carry.push({ x: [0, last], y: [100 * s.repo, 100 * s.repo], mode: "lines", name: "repo (flat)",
+      line: { color: "#c2362f", dash: "dash" } });
   }
+  plot("eq-chart-carry", carry, "Implied dividend yield and repo (zero rates to T)", "T (years)", "%",
+    { showlegend: true, legend: { orientation: "h", y: -0.2 } });
 
   const v = d.vol;
   if (v) {
@@ -605,6 +673,10 @@ async function init() {
   $("eq-smile-expiry").addEventListener("change", marketSmile);
   $("eq-vol-copy").addEventListener("click", copySurface);
   $("eq-fit-open").addEventListener("click", openFit);
+  $("eq-divfut-open").addEventListener("click", openDivFutures);
+  $("eq-divfut-close").addEventListener("click", closeDivFutures);
+  $("eq-divfut-panel").addEventListener("click", (e) => { if (e.target === $("eq-divfut-panel")) closeDivFutures(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDivFutures(); });
   $("eq-int-open").addEventListener("click", openInterpolate);
   $("eq-int-close").addEventListener("click", closeInterpolate);
   $("eq-int-panel").addEventListener("click", (e) => { if (e.target === $("eq-int-panel")) closeInterpolate(); });

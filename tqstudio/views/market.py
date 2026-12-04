@@ -339,7 +339,71 @@ def market_view(mkt: tq.MarketEnvironment, ticker: str, folder: Path = None) -> 
         view = _equity_view(mkt, ticker)
     eq = mkt.get_equity(ticker)
     view["smile_quotes"] = None if folder is None else smile_quotes(folder, ticker, float(eq.spot), eq.vol_surface)
+    view["dividend_futures"] = None if folder is None else dividend_futures_view(folder, ticker, eq)
     return view
+
+
+def _year_later(d):
+    try:
+        return d.replace(year=d.year + 1)
+    except ValueError:                                     # 29 February
+        return d.replace(year=d.year + 1, day=28)
+
+
+def dividend_futures_view(folder: Path, ticker: str, eq) -> dict | None:
+    """The listed dividend futures of an index and the dividends built on them, from the snapshot files
+    (``eq_dividend_futures.csv``, the report ``div_futures`` of ``eq_vol_calibration.csv``) and the market dividends.
+
+    Returns:
+        dict | None: ``contracts`` (one per December contract: ``contract``, ``period_start`` / ``period_end``,
+        ``bid`` / ``ask`` / ``settle``, ``open_interest``, ``multiplier``, ``price`` and ``price_source`` (``mid`` /
+        ``settle``, ``None``: not used), ``realized`` (paid in the current period), ``points`` (dividends of the period
+        still to come, in the market), ``projected`` (the Bloomberg projections of the period), ``used``),
+        ``futures_to`` (end of the last contract used) and ``beyond`` (yearly periods after it to the last dividend:
+        the constant-yield extrapolation, ``points``); ``None`` without futures for *ticker*.
+    """
+    path = Path(folder) / "eq_dividend_futures.csv"
+    if not path.is_file():
+        return None
+    table = pd.read_csv(path)
+    table = table[table["ticker"].astype(str) == ticker]
+    if table.empty:
+        return None
+    used, futures_to = {}, None
+    cal_path = Path(folder) / "eq_vol_calibration.csv"
+    if cal_path.is_file():
+        cal = pd.read_csv(cal_path)
+        rows = cal[cal["ticker"].astype(str) == ticker]
+        if len(rows) and "div_futures" in rows and isinstance(rows["div_futures"].iloc[0], str):
+            used = {x["contract"]: x for x in json.loads(rows["div_futures"].iloc[0])}
+            futures_to = rows["div_futures_to"].iloc[0]
+    divs = [] if eq.dividends is None else list(zip(eq.dividends.ex_dates, np.asarray(eq.dividends.amounts, float)))
+
+    def points(start, end):
+        return float(sum(a for d, a in divs if start < d <= end))
+
+    contracts = []
+    for _, r in table.sort_values("period_end").iterrows():
+        start = datetime.fromisoformat(str(r["period_start"])).date()
+        end = datetime.fromisoformat(str(r["period_end"])).date()
+        u = used.get(r["contract"])
+        contracts.append({"contract": r["contract"], "period_start": start.isoformat(), "period_end": end.isoformat(),
+                          "bid": _num(r["bid"]), "ask": _num(r["ask"]), "settle": _num(r["settle"]),
+                          "open_interest": _num(r["open_interest"]), "multiplier": _num(r["multiplier"]),
+                          "realized": _num(r["realized"]),
+                          "price": _num(u["price"]) if u else None, "price_source": u["price_source"] if u else None,
+                          "projected": _num(u.get("projected")) if u else None,
+                          "points": points(start, end), "used": u is not None})
+    beyond = []
+    if futures_to is not None and isinstance(futures_to, str) and divs:
+        start, last = datetime.fromisoformat(futures_to).date(), max(d for d, _ in divs)
+        while start < last:
+            end = _year_later(start)
+            beyond.append({"period_start": start.isoformat(), "period_end": end.isoformat(),
+                           "points": points(start, end)})
+            start = end
+    return {"contracts": contracts, "futures_to": futures_to if isinstance(futures_to, str) else None,
+            "beyond": beyond}
 
 
 def _equity_view(mkt: tq.MarketEnvironment, ticker: str) -> dict:
@@ -383,11 +447,12 @@ def _equity_view(mkt: tq.MarketEnvironment, ticker: str) -> dict:
         correlations = {"names": list(corr.names), "labels": [n.split(":")[-1] for n in corr.names],
                         "matrix": corr.matrix.numpy().tolist()}
 
-    # repo term structure (implied from the options): pillars and zero repo rate on a grid to 6 years
+    # repo term structure (implied from the options): pillars and zero repo rate on the grid of the forward (flat
+    # beyond the last pillar: the page draws that part dashed)
     repo = None
     if isinstance(eq.repo, tq.RateCurve):
         pillars = [float(t) for t in eq.repo.pillars]
-        repo_grid = np.linspace(1 / 365, max(6.0, max(pillars)), N_GRID)
+        repo_grid = np.linspace(1 / 365, max(max(TENORS.values()), max(pillars)), N_GRID)
         repo = {"pillars": [{"date": d.isoformat(), "T": t, "rate": float(r)}
                             for d, t, r in zip(eq.repo.dates, pillars, np.asarray(eq.repo.rates, float))],
                 "grid": {"T": repo_grid.tolist(), "rate": [float(eq.repo_rate(t)) for t in repo_grid]}}

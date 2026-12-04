@@ -373,6 +373,24 @@ class TestSurfaceEuropean(_SurfaceCase):
         self.assertEqual(list(repo.dates), EXPIRIES[1:])
         self.assertEqual(len(report), len(EXPIRIES))                                         # its smile is kept
 
+    def test_wide_expiry_left_out_of_the_repo_curve(self):
+        """An expiry whose forward bid / ask leaves the repo undetermined (+-0.6% at 2 years, wider than +-0.2%) is
+        not a repo pillar: the repo of the others recovered, flat beyond; its smile kept. A wider limit, or none
+        (the default, single stocks), takes it."""
+        frame = self.quotes.copy()
+        last = frame["expiry"] == EXPIRIES[-1]
+        frame.loc[last, "bid"] -= 0.6
+        frame.loc[last, "ask"] += 0.6
+        surf, repo, report = build_equity_vol(self.guess, frame, max_repo_width=0.002)
+        self.assertEqual(list(repo.dates), EXPIRIES[:2])
+        np.testing.assert_allclose([float(v) for v in repo.variables], REPO_TRUE[:2], rtol=0, atol=1e-8)
+        self.assertEqual(list(report["repo_pillar"]), [True, True, False])
+        self.assertGreater(report["repo_width"].iloc[-1], 0.002)
+        self.assertTrue(report["mixture"].notna().all())                                    # its smile is kept
+        _, repo_all, _ = build_equity_vol(self.guess, frame, max_repo_width=0.01)
+        self.assertEqual(list(repo_all.dates), EXPIRIES)
+        self.assertEqual(list(build_equity_vol(self.guess, frame)[1].dates), EXPIRIES)
+
     def test_settlement_prices_dropped_with_a_market(self):
         """With a bid / ask market (Bloomberg's rule: 3 good expiries or 10% of them) an expiry with settlement
         prices only (``last``, no bid / ask) is dropped: forwards, repo and smiles from the quoted expiries."""

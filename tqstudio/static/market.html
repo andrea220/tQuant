@@ -40,18 +40,14 @@
       <div id="view-equity" class="hidden">
         <div class="panel"><h2>Summary</h2><div id="eq-summary" class="cards"></div></div>
         <div class="panel">
-          <h2>Forwards and dividends</h2>
+          <h2 class="head-with-right">Forwards and dividends
+            <button id="eq-divfut-open" class="secondary compact hidden">Dividend futures</button></h2>
           <div class="grid2">
             <div id="eq-forwards" class="hscroll"></div>
             <div id="eq-dividends" class="scroll"></div>
           </div>
-          <div class="grid2" style="margin-top: 14px">
-            <div id="eq-chart-forward" class="chart"></div>
-            <div id="eq-chart-divyield" class="chart"></div>
-          </div>
-          <div class="grid2" style="margin-top: 14px">
-            <div id="eq-chart-repo" class="chart"></div>
-          </div>
+          <div id="eq-chart-forward" class="chart" style="margin-top: 14px"></div>
+          <div id="eq-chart-carry" class="chart" style="margin-top: 14px"></div>
         </div>
         <div class="panel">
           <h2 class="head-with-right">Implied volatility surface <button id="eq-vol-copy" class="secondary compact">Copy surface</button>
@@ -100,6 +96,25 @@
           </div>
           <div id="eq-int-matrix" class="hscroll"></div>
           <p id="eq-int-note" class="note"></p>
+        </div>
+        </div>
+
+        <div class="modal hidden" id="eq-divfut-panel">
+        <div class="modal-box panel" role="dialog" aria-modal="true" aria-labelledby="eq-divfut-title">
+          <div class="modal-head">
+            <h2 id="eq-divfut-title">Dividend futures</h2>
+            <button id="eq-divfut-close" class="modal-close" aria-label="Close">&times;</button>
+          </div>
+          <div id="eq-divfut-cards" class="cards"></div>
+          <div id="eq-divfut-chart" class="chart" style="margin-top: 14px"></div>
+          <div id="eq-divfut-table" class="hscroll" style="margin-top: 14px"></div>
+          <p class="note">One annual contract per period (ex-dates after the previous December expiry, up to its own), in
+            index points, undiscounted. Price: the mid when the bid / ask spread is within 5% of it, else the
+            settlement; a contract without open interest is not used, and the futures stop at the first gap. The
+            dividends of each period are the price spread over its dividend dates with the shape of the Bloomberg
+            projections; the current period takes the price less the dividends already paid. Beyond the last contract:
+            a constant dividend yield (the last year repeated on the forward). With these dividends the listed options
+            give the repo.</p>
         </div>
         </div>
 

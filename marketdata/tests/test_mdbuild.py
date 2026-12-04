@@ -59,13 +59,19 @@ class FakeSource:
         if ticker != "AAA IM Equity":
             return pd.DataFrame()
         if field == "DVD_HIST_ALL":                   # declared: the next one (future ex-date) and past ones
-            return pd.DataFrame({"Declared Date": ["2026-11-03", "2026-02-02", "2026-08-01", "2026-11-03"],
-                                 "Ex-Date": ["2026-12-09", "2026-05-18", "2027-01-20", "2026-12-21"],
-                                 "Payable Date": ["2026-12-11", "2026-05-20", "2027-01-20", "2026-12-23"],
-                                 "Dividend Amount": [0.52, 0.19, 1.0, 0.4],
-                                 "Dividend Type": ["Interim", "Final", "Stock Split", "Special Cash"]})
-        return pd.DataFrame({"Ex-Date": ["2026-10-01", "2026-12-07", "2027-03-22", ""],
-                             "Amount Per Share": [0.5, 0.46, 0.28, 0.3]})
+            return pd.DataFrame({"Declared Date": ["2026-11-03", "2026-02-02", "2026-08-01", "2026-11-03",
+                                                   "2026-11-20"],
+                                 "Ex-Date": ["2026-12-09", "2026-05-18", "2027-01-20", "2026-12-21", "2027-06-14"],
+                                 "Payable Date": ["2026-12-11", "2026-05-20", "2027-01-20", "2026-12-23",
+                                                  "2027-06-16"],
+                                 "Dividend Amount": [0.52, 0.19, 1.0, 0.4, 0.9],
+                                 "Dividend Type": ["Interim", "Final", "Stock Split", "Special Cash", "Special Cash"]})
+        # projections: a special one announced (2027-06-15, as the declared special: dropped), a regular one ten days
+        # after it (kept), one typed special (dropped)
+        return pd.DataFrame({"Ex-Date": ["2026-10-01", "2026-12-07", "2027-03-22", "", "2027-06-15", "2027-06-25",
+                                         "2027-09-20"],
+                             "Amount Per Share": [0.5, 0.46, 0.28, 0.3, 0.9, 0.29, 0.6],
+                             "Dividend Type": ["", "", "", "", "", "", "Special Cash"]})
 
     def history(self, tickers, field, start, end):
         self.calls.append((tuple(tickers), start, end))
@@ -367,10 +373,11 @@ class TestSnapshot(unittest.TestCase):
         self.assertEqual(tables["eq_spot.csv"]["ticker"].tolist(), ["AAA_IM", "BBB_US"])
         div = tables["eq_dividends.csv"]
         # declared 2026-12-09 (0.52, paid 12-11) replaces the projection of 2026-12-07; past, blank, split and
-        # special (options adjusted) dropped
-        self.assertEqual(div["ex_date"].tolist(), ["2026-12-09", "2027-03-22"])
-        self.assertEqual(div["amount"].tolist(), [0.52, 0.28])
-        self.assertEqual(div["pay_date"].tolist(), ["2026-12-11", "2027-03-22"])      # projections: pay = ex
+        # special (options adjusted) dropped, with the projection of the declared special (2027-06-15) and a
+        # projection typed special; a regular projection ten days after the special one kept
+        self.assertEqual(div["ex_date"].tolist(), ["2026-12-09", "2027-03-22", "2027-06-25"])
+        self.assertEqual(div["amount"].tolist(), [0.52, 0.28, 0.29])
+        self.assertEqual(div["pay_date"].tolist(), ["2026-12-11", "2027-03-22", "2027-06-25"])  # projections: pay = ex
         paid = tables["eq_dividends_history.csv"]                     # paid in the last 400 days, cash only
         self.assertEqual(paid[["ex_date", "pay_date", "amount"]].values.tolist(), [["2026-05-18", "2026-05-20", 0.19]])
         fx = tables["fx_spot.csv"].iloc[0]

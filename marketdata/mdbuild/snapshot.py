@@ -17,6 +17,8 @@ from .universe import Curve, Instrument
 
 
 DECLARED_WINDOW = 30          # days: a projection this close to a declared dividend is that dividend
+SPECIAL_WINDOW = 3            # days: a projection this close to a declared special dividend is that special one
+                              # (dropped with it; tighter: a regular dividend may be projected near a special one)
 HISTORY_DAYS = 400            # days: dividends paid in this window kept (eq_dividends_history.csv), for the
                               # stocks whose projections do not reach a year (last year's dividends repeated)
 # not regular cash dividends: stock events, and special (extraordinary) cash dividends, for which the exchanges adjust
@@ -154,13 +156,18 @@ def build_tables(source, universe: list[Instrument], fields: dict, today: date, 
                                                           fields.get("index_dividend_years", 6.2))]
             continue
         # declared dividends with a future ex-date (pay date known), then the projections (pay date = ex-date)
-        # that are not within DECLARED_WINDOW days of a declared one (the same dividend, now announced)
-        declared = []
+        # that are not within DECLARED_WINDOW days of a declared one (the same dividend, now announced) nor within
+        # SPECIAL_WINDOW days of a declared special one (Bloomberg projects an announced special dividend too: the
+        # listed options are adjusted for it, it is dropped like the declared one)
+        declared, specials = [], []
         if fields.get("declared_dividends"):
             for r in source.bulk(i.bbg, fields["declared_dividends"]).to_dict("records"):
                 ex, amount, kind = r.get("Ex-Date"), r.get("Dividend Amount"), str(r.get("Dividend Type") or "")
-                if ex in ("", None) or pd.isna(ex) or amount is None or pd.isna(amount) \
-                        or any(w in kind.lower() for w in NON_CASH):
+                if ex in ("", None) or pd.isna(ex) or amount is None or pd.isna(amount):
+                    continue
+                if any(w in kind.lower() for w in NON_CASH):
+                    if "special" in kind.lower():
+                        specials.append(_to_date(ex))
                     continue
                 ex = _to_date(ex)
                 pay = r.get("Payable Date")
@@ -177,11 +184,16 @@ def build_tables(source, universe: list[Instrument], fields: dict, today: date, 
             continue
         ex_col = next(c for c in div.columns if c.lower().startswith("ex"))
         amount_col = next(c for c in div.columns if "amount" in c.lower())
+        type_col = next((c for c in div.columns if "type" in c.lower()), None)
         for _, r in div.iterrows():
             if pd.isna(r[ex_col]) or r[ex_col] in ("", None) or pd.isna(r[amount_col]):
                 continue
+            kind = "" if type_col is None or pd.isna(r[type_col]) else str(r[type_col]).lower()
+            if any(w in kind for w in NON_CASH):
+                continue                                 # a projection typed special / stock: options adjusted
             ex = _to_date(r[ex_col])
-            if any(abs((ex - d).days) <= DECLARED_WINDOW for d in declared):
+            if any(abs((ex - d).days) <= DECLARED_WINDOW for d in declared) \
+                    or any(abs((ex - d).days) <= SPECIAL_WINDOW for d in specials):
                 continue
             if ex > today and float(r[amount_col]) > 0:
                 rows.append({"ticker": i.code, "ccy": currency[i.bbg], "ex_date": ex.isoformat(),

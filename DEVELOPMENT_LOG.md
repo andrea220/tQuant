@@ -845,3 +845,19 @@ Order of the refactor: 1. market & time handles → 2. equity (analytic) → 3. 
       mid / settlement, a dropped contract stops the futures, the current period without the paid ones keeps the
       projections; snapshot with futures on the true dividends and options on a true repo curve: dividends exact and
       the repo of every expiry recovered (1e-6), rerun = same file; `mdbuild` chain, periods, universe entry.
+- [x] **SPX repo checked; index repo pillars within +-0.2%.** With the dividends of the futures the SPX repo went
+      from -0.56% (Jan-27) to -0.88% (Dec-31) (2026-12-03 16:46). To Dec-28 the forwards are tight (repo +-0.05%,
+      bid / ask quotes, spot implied from the options 6 points from the delayed price) and the options discount
+      their own payoffs above SOFR: the slope of C - P in the strike gives SOFR + 47-60 bp from Jun-27 to Dec-28,
+      SOFR + 73 bp on Dec-29, and at that rate the repo is about zero (-0.12% to +0.07%): the negative repo is the
+      index financing spread over SOFR, not a forward error. From Dec-30 the C - P quotes are 440-600 points wide:
+      repo -0.79% in [-1.52%, -0.05%], -0.88% in [-1.67%, -0.06%], undetermined. `build_equity_vol(...,
+      max_repo_width)`: an expiry is a repo pillar only if `ln(F_ask / F_bid) / 2T` is within the limit (report:
+      `repo_width`, `repo_pillar`; none qualifies: the narrowest), its smile kept; `REPO_MAX_HALF_WIDTH` = 0.2% for
+      the indices in `calibrate_snapshot_vols`, and for the repo held in the index dividends (`_projected_repo`);
+      single stocks unchanged (AAPL, ENI: +-0.24-0.4% at one year, the limit would leave one pillar). On a copy of
+      the 2026-12-03 16:46 snapshot: SPX pillars to Dec-29 (-0.73%, flat beyond; was -0.88% at Dec-31), SX5E to
+      Mar-28 (-0.83%; Dec-28 +-0.25% left out, was -0.90%), the repo held beyond the futures SPX -0.88% -> -0.73%,
+      SX5E -0.90% -> -0.83% (dividends 886.5 -> 886.4, 1859.7 -> 1859.5 points to 10 years); AAPL, ENI unchanged.
+      Test: a 2-year expiry quoted +-0.6 left out (repo of the others 1e-8, smile kept), a wider limit or none keeps
+      it.

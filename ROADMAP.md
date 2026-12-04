@@ -34,18 +34,31 @@ Done (`DEVELOPMENT_LOG.md`): the default dividend rule for every underlying (dec
 implied, constant yield to 10 years; stocks without a year of projections repeat last year's paid dividends), and
 the index dividends from the listed dividend futures (SX5E Eurex, SPX CME, to 2035; the repo then implied expiry by
 expiry). The SPX dividends implied by the forwards (34-55 points from 2029 against 87-90 of the futures) are no longer
-used.
+used. The SPX repo checked (2026-12-04): to Dec-29 a financing spread over SOFR (the options discount at SOFR + 50-70
+bp), beyond undetermined by the quotes; index repo pillars now only where the forward bid / ask fixes the repo
+within +-0.2%.
 
-1. [ ] **SPX: the forwards against the dividend futures.** With the futures' dividends (87-90 points a year) the
-   SPX repo goes from -0.55% at one year to -0.89% at five (2026-12-03): check that this is a funding / borrow level
-   and not a forward error of the long SPX options (settlement prices, the delayed spot).
-2. [ ] **Single stocks: dividends and long repo.** The Bloomberg projections are used as downloaded and the repo
-   absorbs the rest of the carry: check that the implied repo of the long quoted expiries is plausible (ENI and ISP
-   to 2029, AAPL and MSFT to Jan-2029) and what a projection error does to it.
-3. [ ] **Index repo from total return futures.** The listed options give the repo to two or three years; the Eurex
-   TRF spreads (EURO STOXX 50, quarterly to about five years) give it beyond: download them and imply the repo by
-   inverting `TotalReturnFuturePricer` (not minus the spread: the spread also carries the interest on the
-   dividends to the expiry), with the dividends from the dividend futures (done).
+1. [ ] **Single stocks: dividends and long repo.** Checked (2026-12-04; AAPL, ENI on 2026-12-03 16:46, ISP, MSFT on
+   2026-11-13 recalibrated): a 10% error of the dividends moves the repo by 3 bp (AAPL), 9 bp (MSFT), 45-65 bp (ENI),
+   about 100 bp (ISP): for high-yield stocks the options do not separate the two, the repo takes the dividend error.
+   - AAPL -0.2% to -0.4%, MSFT -0.3% to -0.7% to Jan-29, within their bid / ask ranges (+-0.3-0.9%): plausible,
+     about the USD index level (SPX -0.5% to -0.65% over SOFR).
+   - ENI: -17.4% on Jan-27, -9.7% Feb, -7.0% Mar came from the special dividend of 0.46 (ex 2026-12-07): the listed
+     options are adjusted for it, the declared special was dropped but Bloomberg's projection of it was kept (fixed
+     in `mdbuild`: projections within 3 days of a declared special, or typed special, dropped). Without it the repo
+     is -0.25% to -1.65%, about -0.9% to 2029 (SX5E -0.7% to -0.9%). To check at the next download: the special
+     listed as such in `DVD_HIST_ALL` and its projection gone. Open: an OTC product not adjusted for a special
+     dividend sees a forward too high by it (the market keeps only the dividends the listed options price); and a
+     check of the projections against the options (a projection the near expiries do not price: flag it in the
+     report).
+   - ISP (one snapshot, three weeks old, wide quotes +-0.7%): -5.3% on Dec-26 and -2.6% on Jun-27 between about 0%
+     elsewhere, each across a dividend (Nov-26 0.22, May-27 0.222): the options price those dividends lower (about
+     0.03 and 0.10). Check again on a full snapshot (the 2026-12-03 ones were downloaded without ISP and MSFT).
+2. [ ] **Index repo from total return futures.** The listed options give the repo to two or three years (SPX to
+   Dec-29, SX5E to Mar-28 within +-0.2%); the TRF spreads (Eurex EURO STOXX 50, CME S&P 500 AIR, to about five years
+   and more) give it beyond: download them and imply the repo by inverting `TotalReturnFuturePricer` (not minus the
+   spread: the spread also carries the interest on the dividends to the expiry), with the dividends from the
+   dividend futures (done).
 
 Then (in order):
 

@@ -229,7 +229,14 @@ With the dividends fixed (declared and forecast cash dividends), the rest of the
 \[
   q_r(T) = -\frac{1}{T}\,\ln\frac{F(T)\,P(0,T)}{S_0 - \mathrm{PV}_{\mathrm{div}}(T)},
 \]
-one pillar per expiry from 30 days (on shorter ones a small forward error is a large rate). An index whose spot is
+one pillar per expiry from 30 days (on shorter ones a small forward error is a large rate). For an index, an expiry is a
+pillar only if its forward range fixes the repo within $\pm 0.2\%$, $\ln(F_{\mathrm{ask}}/F_{\mathrm{bid}})/(2T) \le
+0.2\%$: the long index options are quoted wide (SPX beyond three years: about $\pm 0.75\%$ of repo), and their mid
+would put an undetermined slope into the repo; the repo is held flat beyond the last pillar, those smiles are kept.
+Single stocks keep every expiry (their forwards are wider at all maturities). The options discount their own payoffs
+at a rate above the discount curve (SPX: the parity slope of $C - P$ in $K$ gives SOFR + 50-70 bp to five years), so
+with the discount curve the index repo carries that financing spread (SPX $-0.5\%$ to $-0.7\%$, about zero at the
+options' own rate); the forwards, hence the prices, are those of the market either way. An index whose spot is
 delayed takes the spot implied by its nearest expiry, $S_0 = F\,P(0,T) + \mathrm{PV}_{\mathrm{div}}(T)$, which has zero
 repo by construction.
 
