@@ -47,6 +47,9 @@ instruments:
 - ticker: IGV US Equity
   active: true
   models: {LocalVol: true, Heston: false, DisplacedDiffusion: false, HestonSLV: false}
+- ticker: G IM Equity
+  active: true
+  models: {LocalVol: true, Heston: false, DisplacedDiffusion: false, HestonSLV: false}
 - {ticker: EURUSD Curncy, active: true}
 - {ticker: GBPUSD Curncy, active: true}
 - {ticker: EURGBP Curncy, active: true}
