@@ -185,7 +185,9 @@ History & \code{PX\_LAST} daily, 10 years, split-adjusted (correlations) & same 
 The surface and the repo curve are built right after the download by \code{calibrate\_snapshot\_vols}
 (\code{calibration/equityvol.py}): implied forward and repo per expiry, a smile per expiry, the surface on the
 listed expiries. The method (filters, de-Americanization, repo, lognormal-mixture smiles, interpolation and
-extrapolation) is in \emph{Models and Pricing}, Equity volatilities, Construction from listed options.
+extrapolation) is in \emph{Models and Pricing}, Equity volatilities, Construction from listed options. The
+early-exercise premia come from \code{bjerksund\_stensland\_calc}, or, for an American expiry with a cash dividend
+before it (\code{cash\_dividends}), from the binomial tree of \code{early\_exercise\_premia}.
 \code{build\_equity\_vol} fits the smiles, then \code{SmileSurface} builds the grid from them (wings, calendar step,
 PCHIP in time, extrapolation); the fitted smiles are stored in \code{eq\_vol\_calibration.csv} (mixture parameters,
 quote edges, at-the-money vol, \code{ref\_spot}), so \code{SmileSurface.from\_calibration} gives the same surface on

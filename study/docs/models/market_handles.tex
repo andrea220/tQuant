@@ -191,8 +191,13 @@ chosen again after each update of $F$.
 \emph{De-Americanization.} The listed single-stock options are American: they can be exercised at any time up to the
 expiry, so each price is the European price plus an early-exercise premium, $V^{\mathrm{Am}} = V^{\mathrm{Eu}} + \pi$,
 $\pi \ge 0$. On American prices the parity would put the premia into the forward, so each mid is first turned into a
-European price. The premium is not quoted: it is computed with a model, Black--Scholes with the
-\citet{bjerksund1993} approximation of the American exercise.
+European price. The premium is not quoted: it is computed with a model. Without a cash dividend before the expiry,
+Black--Scholes with the \citet{bjerksund1993} approximation of the American exercise. With one, a binomial tree
+\citep{cox1979} on the spot net of the present value of the dividends, the stock at a node being that value plus the
+dividends still to come: the stock drops by the dividend at its ex-date, and an in-the-money call is exercised just
+before it, which neither a continuous yield nor the net spot in the closed-form approximation sees (a call never
+exercised early). The vol of each price is found on the tree, and the premium is the American minus the European
+tree price at that vol, so that the discretisation errors of the two cancel.
 
 Known from the start are the spot $S_0$ (read with the quotes), strike and expiry, the rate $r = -\ln P(0,T)/T$ of
 the discount curve and the market mids. Unknown are the vol and the forward $F$, which is what is sought and which
@@ -220,7 +225,9 @@ The model explains only the premium, the vol that drives it is the market's at t
 would change a premium that is itself a few percent of the price at most by a small fraction of it. The premium
 matters for puts when rates are high (exercising gives the strike today, and the interest on it: the deep
 in-the-money puts), and for calls only to receive a dividend (without carry a call is never exercised early and is
-priced as European; with the dividends as a yield the premium before a large single dividend is approximate). Index
+priced as European; before a large cash dividend the tree above). On ENGIE, a 1.37 dividend in April (5\% of the
+spot): the at-the-money call of June has a premium of 0.38, which the closed form missed, and the June forward came
+out 0.38 too high (repo $-4.4\%$, $-1.6\%$ with the tree, in line with the following expiries). Index
 options are European and need no adjustment. A mid outside the model range (below its price at a $2\%$ vol, e.g.
 below the intrinsic value, or above its price at $300\%$) has no implied vol, and its expiry gets no forward.
 

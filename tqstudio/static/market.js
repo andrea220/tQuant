@@ -373,11 +373,17 @@ function renderEquity(d) {
       "strike / spot (%)", "implied vol (%)");
     plot("eq-chart-atm", [{ x: v.T, y: v.atm_forward.map((x) => 100 * x), mode: "lines+markers" }],
       "ATM-forward term structure", "T (years)", "implied vol (%)");
-  } else {
+  } else {                                                    // nothing of the previous underlying may stay
     state.volCopy = null;
     $("eq-vol-copy").disabled = true;
-    $("eq-vol").innerHTML = '<p class="muted">No vol surface.</p>';
+    $("eq-vol").innerHTML = '<p class="muted">No vol surface in this snapshot (no usable option quotes).</p>';
+    ["eq-chart-smiles", "eq-chart-atm"].forEach((id) => {
+      Plotly.purge($(id));
+      $(id).innerHTML = '<p class="muted">No vol surface.</p>';
+    });
   }
+  $("eq-int-open").disabled = !v;
+  $("eq-fit-open").disabled = !v;
 
   state.smile = d.smile_quotes;
   const sel = $("eq-smile-expiry");

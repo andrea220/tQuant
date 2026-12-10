@@ -8,7 +8,11 @@ Stage 1 (forward and repo):
 
 - :func:`implied_volatility`: vectorised implied vol (bisection) of European (Black-Scholes) or American
   (Bjerksund-Stensland 1993) prices, with the discrete-dividend inputs of :class:`BlackScholesPricer`
-  (escrowed spot ``S - PV(div)``, rate ``r``, carry ``q`` = repo).
+  (escrowed spot ``S - PV(div)``, rate ``r``, carry ``q`` = repo). With a cash dividend before the expiry
+  (``dividends``) the American prices come from a binomial tree that drops it at its ex-date
+  (:func:`early_exercise_premia`): an in-the-money call is exercised the day before the ex-date, which neither a
+  continuous yield nor the escrowed spot in Bjerksund-Stensland sees (ENGI FP, Jun-27 after a 1.37 dividend in
+  April: 0.38 on the ATM call, the forward 0.38 too high).
 - :func:`implied_forward`: forward of one expiry. Start from the market forward; at the two admissible strikes
   around it (call and put with a two-sided quote), de-Americanize the mid prices (implied vol of the American price
   on the current forward, European price at that vol), take the parity forward ``K + (C - P) / P(0, T)`` at each
@@ -32,7 +36,8 @@ Stage 2 (smile of an expiry):
 
 Stage 3 (surface, :func:`build_equity_vol`): quotes filtered (two-sided, ask <= 3 bid; settlement prices ``last``
 only for an underlying without a bid / ask market, Bloomberg's rule), forward and repo of every expiry, Black vols of the
-out-of-the-money quotes (the American implied vol on the implied forward is the Black vol), outliers dropped
+out-of-the-money quotes (the American implied vol on the implied forward is the Black vol; with a cash dividend
+before the expiry the tree premium is taken off the American price and the Black vol inverted), outliers dropped
 (outside 0.2-5 x the median of the expiry), a mixture fitted per expiry (standard start; above 0.2 vol points also a warm start from the previous
 expiry, the better fit kept). On the
 grid (by default the calibrated listed expiries, then one point a year to 6 years, x ``GRID_MONEYNESS`` of the
@@ -86,13 +91,16 @@ from ..numericalhandles.dtypes import DTYPE
 from ..pricers.black import bjerksund_stensland_calc, blackscholes_calc
 from ..timehandles.daycounter import DayCounter, DayCounterConvention
 
-__all__ = ["implied_volatility", "implied_forward", "implied_repo_curve", "black_implied_vol", "LognormalMixture",
+__all__ = ["implied_volatility", "early_exercise_premia", "cash_dividends", "implied_forward", "implied_repo_curve", "black_implied_vol", "LognormalMixture",
            "build_equity_vol", "SmileSurface", "calibrate_snapshot_vols", "implied_spot", "listed_tenors", "GRID_TENORS",
            "GRID_MONEYNESS", "build_dividends", "dividend_futures_prices", "futures_index_dividends"]
 
 # Bjerksund-Stensland is finite and increasing in the vol on this range (NaN below ~1.5%, below the European
 # price at very high vols); equity vols are well inside it
 _VOL_LOW, _VOL_HIGH = 0.02, 3.0
+# binomial tree of the American options with cash dividends before the expiry: steps, bracketing grid of the vol
+TREE_STEPS = 200
+TREE_GRID = 41
 # smile mixture: vols of the lognormals at least this fraction of the at-the-money vol of the expiry (and 0.5%)
 MIN_VOL_FRACTION = 0.25
 
@@ -133,7 +141,8 @@ def _prices(sigma, strikes, option_type: OptionType, s_net: float, r: float, q: 
 
 
 def implied_volatility(prices, strikes, option_type: Union[str, OptionType], s_net: float, r: float, q: float,
-                       t: float, american: bool = False, grid: int = 121, iterations: int = 15) -> np.ndarray:
+                       t: float, american: bool = False, grid: int = 121, iterations: int = 15,
+                       dividends: Optional[tuple] = None, steps: int = TREE_STEPS) -> np.ndarray:
     """Implied volatilities of option prices on ``[0.02, 3]``: the prices on a vol grid (one vectorised call)
     bracket the root, then Illinois regula falsi steps (vectorised) refine it below 1e-12.
 
@@ -146,8 +155,11 @@ def implied_volatility(prices, strikes, option_type: Union[str, OptionType], s_n
         q (float): Carry (repo, plus the yield in the continuous model).
         t (float): Year fraction to the expiry.
         american (bool): Bjerksund-Stensland American prices; European Black-Scholes otherwise.
-        grid (int): Points of the bracketing grid (geometric).
+        grid (int): Points of the bracketing grid (geometric; at most ``TREE_GRID`` on the tree).
         iterations (int): Regula falsi steps.
+        dividends (tuple, optional): Cash dividends before the expiry (:func:`cash_dividends`): American prices on
+            the binomial tree that drops them at the ex-dates (``s_net`` escrowed, ``q`` the repo).
+        steps (int): Tree steps.
 
     Returns:
         np.ndarray: Vols ``[n]``; NaN where the price is outside the model range (below ``sigma = 0.02``, above
@@ -156,9 +168,18 @@ def implied_volatility(prices, strikes, option_type: Union[str, OptionType], s_n
     prices = np.atleast_1d(np.asarray(prices, dtype=float))
     strikes = np.broadcast_to(np.asarray(strikes, dtype=float), prices.shape).copy()
     ot = _option_type(option_type)
+    if american and dividends is not None:
+        vols = _tree_secant_vols(prices, strikes, ot, s_net, r, q, t, dividends, steps)
+        retry = np.isnan(vols) & np.isfinite(prices)
+        if not retry.any():
+            return vols
+        prices, strikes, out = prices[retry], strikes[retry], vols   # the grid below for the rest
+        grid = min(grid, TREE_GRID)
+        price_fn = lambda sg, kk: _tree_prices(sg, kk, ot, s_net, r, q, t, dividends, True, steps)  # noqa: E731
+    else:
+        price_fn = lambda sg, kk: _prices(sg, kk, ot, s_net, r, q, t, american)  # noqa: E731
     sig = np.geomspace(_VOL_LOW, _VOL_HIGH, grid)
-    table = _prices(sig[:, None] * np.ones_like(strikes)[None, :], strikes[None, :] * np.ones((grid, 1)), ot,
-                    s_net, r, q, t, american)
+    table = price_fn(sig[:, None] * np.ones_like(strikes)[None, :], strikes[None, :] * np.ones((grid, 1)))
     # Bjerksund-Stensland can overflow (NaN) at extreme vols with a tiny positive carry: low end -inf, high end +inf
     table = np.where(np.isnan(table), np.where(sig[:, None] < 0.5, -np.inf, np.inf), table)
     j = (table < prices[None, :]).sum(axis=0) - 1
@@ -172,12 +193,108 @@ def implied_volatility(prices, strikes, option_type: Union[str, OptionType], s_n
         finite = np.isfinite(f_lo) & np.isfinite(f_hi) & (f_hi != f_lo)
         x = np.where(finite, hi - f_hi * (hi - lo) / np.where(finite, f_hi - f_lo, 1.0), 0.5 * (lo + hi))
         x = np.clip(x, np.minimum(lo, hi), np.maximum(lo, hi))
-        f_x = _prices(x, strikes, ot, s_net, r, q, t, american) - prices
+        f_x = price_fn(x, strikes) - prices
         f_x = np.where(np.isnan(f_x), np.where(x < 0.5, -np.inf, np.inf), f_x)
         flip = f_x * f_hi < 0                             # root between x and hi: hi becomes the other end
         lo, f_lo = np.where(flip, hi, lo), np.where(flip, f_hi, 0.5 * f_lo)   # Illinois: halve the kept end
         hi, f_hi = x, f_x
-    return np.where(valid, x, np.nan)
+    result = np.where(valid, x, np.nan)
+    if american and dividends is not None:
+        out[retry] = result
+        return out
+    return result
+
+
+def _tree_secant_vols(prices, strikes, ot: OptionType, s_net: float, r: float, q: float, t: float, dividends: tuple,
+                      steps: int, iterations: int = 8) -> np.ndarray:
+    """Tree implied vols by secant steps from the Black vol of the price on the escrowed forward (the early exercise
+    premium is small: a few tree prices); NaN where it does not converge (left to the grid)."""
+    df = np.exp(-r * t)
+    start = black_implied_vol(prices / df, s_net * np.exp((r - q) * t), strikes, t, ot.name[0])
+    x0 = np.clip(np.where(np.isfinite(start), start, 0.3), _VOL_LOW, _VOL_HIGH)
+    x1 = np.clip(0.97 * x0, _VOL_LOW, _VOL_HIGH)
+    tree = lambda v: _tree_prices(v, strikes, ot, s_net, r, q, t, dividends, True, steps) - prices  # noqa: E731
+    f0, f1 = tree(x0), tree(x1)
+    for _ in range(iterations):
+        moving = np.abs(f1) > 1e-11
+        if not moving.any():
+            break
+        slope = np.where(f1 != f0, (f1 - f0) / np.where(x1 != x0, x1 - x0, 1.0), np.nan)
+        x2 = np.where(moving & (slope > 0), x1 - f1 / np.where(slope > 0, slope, 1.0), x1)
+        x2 = np.clip(x2, _VOL_LOW, _VOL_HIGH)
+        x0, f0, x1 = x1, f1, x2
+        f1 = np.where(moving, tree(x1), f1)
+    ok = np.abs(f1) <= 1e-8 * np.maximum(prices, 1e-2)
+    return np.where(ok, x1, np.nan)
+
+
+def _tree_prices(sigma, strikes, option_type: OptionType, s_net: float, r: float, q: float, t: float,
+                 dividends: tuple, american: bool, steps: int = TREE_STEPS) -> np.ndarray:
+    """Prices on a Cox-Ross-Rubinstein tree of the escrowed spot ``S* = S - PV(div)`` (vol ``sigma``, carry ``r - q``);
+    the stock at a node is ``S*`` plus the value then of the dividends still to come (*dividends*: ex-date year
+    fractions and present values), so it drops by the dividend at its ex-date and an American call is exercised just
+    before it. Vectorised over the options (``sigma``, ``strikes`` broadcast)."""
+    sigma, strikes = np.broadcast_arrays(np.asarray(sigma, dtype=float), np.asarray(strikes, dtype=float))
+    shape, sig, k = sigma.shape, sigma.ravel(), strikes.ravel()
+    sign = 1.0 if option_type == OptionType.Call else -1.0
+    ex_times, pvs = dividends
+    dt = t / steps
+    u = np.exp(sig * np.sqrt(dt))
+    p = np.clip((np.exp((r - q) * dt) - 1.0 / u) / (u - 1.0 / u), 0.0, 1.0)
+    disc = np.exp(-r * dt)
+    level = s_net * u[None, :] ** np.arange(steps, -steps - 1, -1.0)[:, None]    # row m: s_net u^(steps - m)
+    value = np.maximum(sign * (level[::2] - k), 0.0)
+    for i in range(steps - 1, -1, -1):
+        value = disc * (p * value[:-1] + (1.0 - p) * value[1:])
+        if american:
+            ahead = float(np.sum(pvs[ex_times > i * dt])) * np.exp(r * i * dt)
+            value = np.maximum(value, sign * (level[steps - i:steps + i + 1:2] + ahead - k))
+    return value[0].reshape(shape)
+
+
+def cash_dividends(equity: Equity, expiry: Union[date, float]) -> Optional[tuple]:
+    """``(ex-date year fractions, present values)`` of the cash dividends of *equity* with ex-date up to *expiry*
+    (present value from the payment date, as :meth:`Equity.pv_dividends`); ``None`` without any."""
+    divs = equity.dividends
+    if divs is None:
+        return None
+    t = equity.year_fraction(expiry)
+    pay = divs.payment_dates if divs.payment_dates is not None else divs.ex_dates
+    rows = [(equity.year_fraction(ex), float(a) * float(equity.discount_curve.discount(pd_)))
+            for ex, a, pd_ in zip(divs.ex_dates, divs.amounts, pay)
+            if 0.0 < equity.year_fraction(ex) <= t]
+    if not rows:
+        return None
+    return np.array([x[0] for x in rows]), np.array([x[1] for x in rows])
+
+
+def early_exercise_premia(prices, strikes, option_type: Union[str, OptionType], s_net: float, r: float, q: float,
+                          t: float, dividends: tuple, steps: int = TREE_STEPS) -> np.ndarray:
+    """Early exercise premia of American prices with cash dividends before the expiry: the tree vol of each price
+    (:func:`implied_volatility` on the tree), then American minus European tree price at that vol (the
+    discretisation errors of the two cancel).
+
+    Args:
+        prices: American prices ``[n]``.
+        strikes: Strikes ``[n]``.
+        option_type (str | OptionType): ``"C"`` / ``"P"`` (same for all).
+        s_net (float): Escrowed spot ``S - PV(div to T)``.
+        r (float): Continuously compounded rate to ``T``.
+        q (float): Repo to ``T``.
+        t (float): Year fraction to the expiry.
+        dividends (tuple): :func:`cash_dividends` of the expiry.
+        steps (int): Tree steps.
+
+    Returns:
+        np.ndarray: Premia ``[n]`` (NaN where the price is outside the tree's range).
+    """
+    ot = _option_type(option_type)
+    vols = implied_volatility(prices, strikes, ot, s_net, r, q, t, True, dividends=dividends, steps=steps)
+    ok = np.isfinite(vols)
+    v = np.where(ok, vols, 0.2)
+    premia = (_tree_prices(v, strikes, ot, s_net, r, q, t, dividends, True, steps)
+              - _tree_prices(v, strikes, ot, s_net, r, q, t, dividends, False, steps))
+    return np.where(ok, premia, np.nan)
 
 
 def _carry_inputs(equity: Equity, expiry: Union[date, float]):
@@ -203,7 +320,9 @@ def implied_forward(equity: Equity, expiry: Union[date, float], quotes: pd.DataF
         american (bool, optional): Exercise style; default from the ``exercise`` column (European if absent).
         dividend_model (str): Model of the American prices, as in :class:`BlackScholesPricer` (same default):
             ``"continuous"`` (spot ``S``, total carry ``q = r - ln(F / S) / T``) or ``"discrete"`` (escrowed spot
-            ``S - PV(div)``, carry = repo). The European parity and the returned repo do not depend on it.
+            ``S - PV(div)``, carry = repo). The European parity and the returned repo do not depend on it. With a
+            cash dividend before the expiry the premia come from the tree (:func:`early_exercise_premia`) whatever
+            the model.
 
     Returns:
         dict: ``forward``, ``repo`` (zero repo rate to the expiry), ``forward_bid`` / ``forward_ask`` (parity
@@ -220,6 +339,7 @@ def implied_forward(equity: Equity, expiry: Union[date, float], quotes: pd.DataF
         raise ValueError(f"dividend_model must be 'continuous' or 'discrete', got {dividend_model!r}")
     t, df, r, s_net = _carry_inputs(equity, expiry)
     base = float(equity.spot) if dividend_model == "continuous" else s_net    # spot of the American model
+    dividends = cash_dividends(equity, expiry) if american else None
     q_frame = quotes.assign(option_type=quotes["option_type"].astype(str).str.upper().str[0])
     ok = q_frame[(q_frame["bid"] > 0) & (q_frame["ask"] >= q_frame["bid"])]
     calls = ok[ok["option_type"] == "C"].set_index("strike")
@@ -235,7 +355,13 @@ def implied_forward(equity: Equity, expiry: Union[date, float], quotes: pd.DataF
         c_bid, c_ask = calls.loc[pair, "bid"].to_numpy(float), calls.loc[pair, "ask"].to_numpy(float)
         p_bid, p_ask = puts.loc[pair, "bid"].to_numpy(float), puts.loc[pair, "ask"].to_numpy(float)
         c_mid, p_mid = 0.5 * (c_bid + c_ask), 0.5 * (p_bid + p_ask)
-        if american:                                   # European prices at the American implied vols
+        if american and dividends is not None:         # cash dividend before the expiry: premia on the tree
+            repo = -np.log(forward * df / s_net) / t
+            c_adj = -early_exercise_premia(c_mid, pair, "C", s_net, r, repo, t, dividends)
+            p_adj = -early_exercise_premia(p_mid, pair, "P", s_net, r, repo, t, dividends)
+            if np.isnan(c_adj).any() or np.isnan(p_adj).any():
+                raise ValueError(f"Expiry {expiry}: American mid prices out of the tree range at {pair}")
+        elif american:                                 # European prices at the American implied vols
             q = r - np.log(forward / base) / t
             c_eu = _prices(implied_volatility(c_mid, pair, "C", base, r, q, t, True), pair, OptionType.Call,
                            base, r, q, t, False)
@@ -861,6 +987,8 @@ def build_equity_vol(equity: Equity, quotes: pd.DataFrame, dividend_model: str =
         base = spot if dividend_model == "continuous" else s_net
         carry = r - np.log(forward / base) / t
         american = "exercise" in grp and grp["exercise"].astype(str).str.lower().eq("american").any()
+        dividends = cash_dividends(equity, expiry) if american else None
+        repo = -np.log(forward * df / s_net) / t
         otm = grp[np.where(grp["option_type"] == "P", grp["strike"] < forward, grp["strike"] >= forward)]
         strikes, vols, weights, bids, asks, types, settles = [], [], [], [], [], [], []
         for cp in ("P", "C"):
@@ -868,9 +996,16 @@ def build_equity_vol(equity: Equity, quotes: pd.DataFrame, dividend_model: str =
             if len(side):
                 bid, ask = side["bid"].to_numpy(float), side["ask"].to_numpy(float)
                 strikes.append(side["strike"].to_numpy(float))
-                vols.append(implied_volatility(0.5 * (bid + ask), strikes[-1], cp, base, r, carry, t, american))
-                bids.append(implied_volatility(bid, strikes[-1], cp, base, r, carry, t, american))
-                asks.append(implied_volatility(ask, strikes[-1], cp, base, r, carry, t, american))
+                if dividends is not None:              # tree premium off the American prices, Black vols
+                    premia = early_exercise_premia(0.5 * (bid + ask), strikes[-1], cp, s_net, r, repo, t, dividends)
+                    black = lambda x: black_implied_vol((x - premia) / df, forward, strikes[-1], t, cp)  # noqa: E731
+                    vols.append(black(0.5 * (bid + ask)))
+                    bids.append(black(bid))
+                    asks.append(black(ask))
+                else:
+                    vols.append(implied_volatility(0.5 * (bid + ask), strikes[-1], cp, base, r, carry, t, american))
+                    bids.append(implied_volatility(bid, strikes[-1], cp, base, r, carry, t, american))
+                    asks.append(implied_volatility(ask, strikes[-1], cp, base, r, carry, t, american))
                 weights.append(np.where(side["settlement"], settlement_weight, 1.0))
                 types.append(np.full(len(side), cp))
                 settles.append(side["settlement"].to_numpy(bool))

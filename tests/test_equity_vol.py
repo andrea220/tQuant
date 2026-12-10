@@ -20,7 +20,8 @@ from tensorquant.calibration.equityvol import (GRID_MONEYNESS, GRID_TENORS, Logn
                                                dividend_futures_prices, futures_index_dividends,
                                                calibrate_snapshot_vols, implied_spot,
                                                extrapolate_dividends, implied_forward,
-                                               implied_repo_curve, implied_volatility)
+                                               implied_repo_curve, implied_volatility, early_exercise_premia,
+                                               cash_dividends, _carry_inputs, _tree_prices)
 from tensorquant.markethandles.dividendcurve import DividendCurve
 from tensorquant.markethandles.ircurve import RateCurve
 from tensorquant.markethandles.marketenvironment import MarketEnvironment
@@ -63,11 +64,21 @@ def true_market() -> MarketEnvironment:
     return make_market(RateCurve(EVAL_DATE, EXPIRIES, REPO_TRUE, "LINEAR", A365))
 
 
+def tree_price(equity, expiry, k: float, cp: str, sigma: float, american: bool = True) -> float:
+    """Price on the binomial tree with the cash dividends dropped at their ex-dates (escrowed spot, repo)."""
+    t, df, r, s_net = _carry_inputs(equity, expiry)
+    repo = -np.log(float(equity.forward(expiry)) * df / s_net) / t
+    ot = tq.OptionType.Call if cp == "C" else tq.OptionType.Put
+    return float(_tree_prices(sigma, k, ot, s_net, r, repo, t, cash_dividends(equity, expiry), american))
+
+
 def quotes(exercise: str = "American", half_spread: float = 0.0) -> pd.DataFrame:
-    """Calls and puts at every strike and expiry, priced by ``BlackScholesPricer`` on the true market (vol at the
-    strike); bid / ask = price -/+ ``half_spread`` x price (at least 0.005)."""
+    """Calls and puts at every strike and expiry on the true market (vol at the strike), priced by the model of the
+    de-Americanization: ``BlackScholesPricer`` (European, or American without a dividend before the expiry), the
+    binomial tree with the cash dividends for an American option with one; bid / ask = price -/+ ``half_spread`` x price (at least 0.005)."""
     tq.Settings.evaluation_date = EVAL_DATE
     mkt, rows = true_market(), []
+    eq = mkt.get_equity("X")
     for expiry in EXPIRIES:
         for k in STRIKES:
             for cp in ("C", "P"):
@@ -76,6 +87,9 @@ def quotes(exercise: str = "American", half_spread: float = 0.0) -> pd.DataFrame
                                        strike=float(k), underlying="X", exercise_type=getattr(tq.ExerciseType, exercise))
                 tq.BlackScholesPricer().price(opt, mkt, autodiff=False)
                 p = float(opt.price)
+                if exercise == "American" and cash_dividends(eq, expiry) is not None:
+                    sigma = float(eq.vol_surface.volatility(float(k), eq.year_fraction(expiry)))
+                    p = tree_price(eq, expiry, float(k), cp, sigma)
                 h = max(half_spread * p, 0.005) if half_spread else 0.0
                 rows.append({"expiry": expiry, "strike": float(k), "option_type": cp, "exercise": exercise,
                              "bid": p - h, "ask": p + h})
@@ -186,6 +200,53 @@ class TestImpliedForwardAmerican(_ForwardCase):
             self.assertLess(res["forward_bid"], f_true)
             self.assertGreater(res["forward_ask"], f_true)
             self.assertAlmostEqual(res["forward"] / f_true, 1.0, delta=1e-6)   # symmetric spreads
+
+
+class TestCashDividendTree(unittest.TestCase):
+    """American options with a cash dividend before the expiry: the binomial tree that drops it at the ex-date."""
+
+    def setUp(self):
+        tq.Settings.evaluation_date = EVAL_DATE
+        self.eq = true_market().get_equity("X")
+        self.expiry = EVAL_DATE + timedelta(days=200)          # one dividend (1.20 on 15/09) before it
+
+    def test_dividends_before_the_expiry(self):
+        times, pvs = cash_dividends(self.eq, self.expiry)
+        self.assertEqual(len(times), 1)
+        self.assertAlmostEqual(pvs[0], AMOUNTS[0] * float(self.eq.discount_curve.discount(EX_DATES[0])), places=12)
+        self.assertIsNone(cash_dividends(self.eq, EVAL_DATE + timedelta(days=60)))
+
+    def test_european_tree_is_black_scholes(self):
+        """European tree = Black on the forward (escrowed spot, repo), within the discretisation (1e-2 on prices
+        about 10: 200 steps)."""
+        t, df, r, s_net = _carry_inputs(self.eq, self.expiry)
+        f = float(self.eq.forward(self.expiry))
+        from tensorquant.calibration.equityvol import _black
+        for k, cp in ((90.0, "C"), (100.0, "C"), (100.0, "P"), (110.0, "P")):
+            black = df * float(_black(f, np.array([k]), 0.25 * np.sqrt(t), cp)[0])
+            self.assertAlmostEqual(tree_price(self.eq, self.expiry, k, cp, 0.25, american=False), black, delta=1e-2)
+
+    def test_call_exercised_before_the_dividend(self):
+        """An in-the-money call is worth more than European (exercise before the ex-date); the premia are
+        recovered from the American prices, so the parity of the European prices gives the forward."""
+        t, df, r, s_net = _carry_inputs(self.eq, self.expiry)
+        repo = -np.log(float(self.eq.forward(self.expiry)) * df / s_net) / t
+        divs = cash_dividends(self.eq, self.expiry)
+        k = np.array([80.0, 90.0, 100.0, 110.0])
+        for cp in ("C", "P"):
+            am = np.array([tree_price(self.eq, self.expiry, x, cp, 0.25) for x in k])
+            eu = np.array([tree_price(self.eq, self.expiry, x, cp, 0.25, american=False) for x in k])
+            premia = early_exercise_premia(am, k, cp, s_net, r, repo, t, divs)
+            np.testing.assert_allclose(premia, am - eu, rtol=0, atol=1e-8)
+            if cp == "C":
+                self.assertGreater(premia[0], 0.3)               # deep in the money: exercised before 1.20
+        f_true = float(self.eq.forward(self.expiry))
+        rows = [{"strike": x, "option_type": cp, "exercise": "American", "bid": p, "ask": p}
+                for x in k for cp in ("C", "P") for p in [tree_price(self.eq, self.expiry, x, cp, 0.25)]]
+        guess = make_market(0.0).get_equity("X")
+        for model in ("continuous", "discrete"):
+            res = implied_forward(guess, self.expiry, pd.DataFrame(rows), dividend_model=model)
+            self.assertAlmostEqual(res["forward"] / f_true, 1.0, delta=1e-8)
 
 
 class TestLognormalMixture(unittest.TestCase):

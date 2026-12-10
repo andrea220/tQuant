@@ -2,14 +2,17 @@
 
 - The chain, as Bloomberg advises for large chains (``OPT_CHAIN`` is truncated: SPX at 8000 options, up to 4
   expiries): ``CHAIN_EXPIRATION_DATES`` (all the expiries, one request), the selection below, then ``CHAIN_TICKERS``
-  of each selected expiry for calls and for puts (two requests), filtered by strikes (``strike_range`` of the spot),
-  unadjusted contracts only and the main exchange; Bloomberg's default exercise filter keeps the American equity
+  of each selected expiry for calls and for puts (two requests), filtered by strikes (``strike_range`` of the spot)
+  and the main exchange; adjusted contracts are kept (after a special dividend the exchange adjusts every listed series:
+  odd strikes, a larger lot, still options on one share); Bloomberg's default exercise filter keeps the American equity
   options and the European index options. Kept in ``cache/option_chains/<code>.csv``, refreshed every
   ``chain_max_age_days`` or when its first expiry has passed. The tickers carry root, exchange, expiry, put / call and
   strike (``ENI IM 12/17/27 P20 Equity``), so none of them is requested as a field.
-- The main root (default: the underlying's ticker and exchange, ``ENI IM`` / ``AAPL US``; ``option_roots`` in
-  ``universe.yaml`` overrides it) and its weekly roots on the same exchange (a digit and the main root: ``2ENI``,
-  ``4ENI`` on IDEM; US weeklies are in the main root). On the same expiry the main root wins.
+- The roots, read from the chain (:func:`detect_roots`; ``option_roots`` in ``universe.yaml`` forces the main one):
+  the main root is the underlying's ticker when it lists the monthly expiries, otherwise the root with the most options
+  on them (Euronext ``GA1`` for ``ENGI FP``); the weekly roots are the other roots without a monthly expiry (``2GA``,
+  ``2ENI``) or named as weeklies (a digit and the main root, ``SPXW``). A root with its own monthlies is another
+  contract (``XSP``, the mini S&P) and is left out. On the same expiry the main root wins.
 - Expiries: the first ``weekly_expiries`` listed, the monthlies (third Friday) to ``monthly_months``, the quarterly
   monthlies (Mar / Jun / Sep / Dec) to ``quarterly_months``, then one a year (the nearest to mid-December) to
   ``max_years``.
@@ -73,15 +76,35 @@ def is_weekly_root(candidate: str, root: str) -> bool:
         or candidate == root + "W"
 
 
-CHAIN_CACHE_VERSION = 5          # 5: weekly Fridays, no dailies (4: strikes 25%-250%; 3: CHAIN_TICKERS of the selected expiries)
+def detect_roots(chain: pd.DataFrame, underlying: str, overrides: Optional[dict] = None) -> tuple[str, list]:
+    """``(main root, weekly roots)`` of a parsed chain of *underlying*. Main: the ``option_roots`` override, else the
+    underlying's ticker if it has options on a monthly expiry (third Friday), else the root with the most options on
+    the monthly expiries, else the most frequent root. Weekly: the other roots without options on a monthly expiry, or
+    named as weeklies of the main one (:func:`is_weekly_root`)."""
+    ticker, _ = main_root(underlying, overrides)
+    if not len(chain):
+        return ticker, []
+    monthly = chain[chain["expiry"].map(_monthly)]
+    counts = monthly["root"].value_counts()
+    if (overrides and underlying in overrides) or ticker in counts.index:
+        root = ticker
+    elif len(counts):
+        root = str(counts.index[0])
+    else:
+        root = str(chain["root"].value_counts().index[0])
+    weekly = sorted(r for r in chain["root"].unique()
+                    if r != root and (r not in counts.index or is_weekly_root(r, root)))
+    return root, weekly
+
+
+CHAIN_CACHE_VERSION = 6          # 6: roots from the chain, adjusted contracts kept (5: weekly Fridays, no dailies)
 
 
 def chain_overrides(underlying: str, expiry: str, option_type: str, strike_range: str) -> dict:
     """``CHAIN_TICKERS`` filters of one expiry (``YYYYMMDD``) and type: strikes in *strike_range* of the spot
-    (``"40%-200%"``), unadjusted contracts, all periodicities, the exchange of an equity (an index has none)."""
+    (``"40%-200%"``), adjusted contracts too, all periodicities, the exchange of an equity (an index has none)."""
     out = {"CHAIN_EXP_DT_OVRD": expiry, "CHAIN_EXP_MATCH_OVRD": "Exact", "CHAIN_PUT_CALL_TYPE_OVRD": option_type,
-           "CHAIN_STRIKE_PX_OVRD": strike_range, "CHAIN_POINTS_OVRD": "1000", "CHAIN_PERIODICITY_OVRD": "ALL",
-           "CHAIN_ADJ_CONTRACT_OVRD": "N"}
+           "CHAIN_STRIKE_PX_OVRD": strike_range, "CHAIN_POINTS_OVRD": "1000", "CHAIN_PERIODICITY_OVRD": "ALL"}
     parts = underlying.split()
     if parts[-1] != "Index":
         out["CHAIN_EXCH_OVRD"] = parts[1]
@@ -115,9 +138,8 @@ def load_chain(source, underlying: str, code: str, cache_dir: Path, today: date,
             if len(got.columns):
                 tickers += [f"{t} {underlying.split()[-1]}" for t in got.iloc[:, 0].astype(str)]
     chain = parse_chain(tickers)
-    root, exch = main_root(underlying, settings.get("roots"))
-    weekly = chain["root"].map(lambda r: is_weekly_root(r, root)).astype(bool) if len(chain) else chain["root"]
-    chain = chain[(chain["root"] == root) | weekly].reset_index(drop=True)
+    root, weeklies = detect_roots(chain, underlying, settings.get("roots"))
+    chain = chain[chain["root"].isin([root] + weeklies)].reset_index(drop=True)
     chain["weekly"] = chain["root"] != root
     chain = chain.assign(exercise="European" if index else "American", downloaded=today,
                          version=CHAIN_CACHE_VERSION)

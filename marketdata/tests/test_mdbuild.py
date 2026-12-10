@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mdbuild.history import (correlations, equity_fixings, historical_fx_vols, nearest_correlation, read_history,  # noqa: E402
                             rolling_correlations,
                              update_history)
+from mdbuild.options import chain_overrides, detect_roots, parse_chain                  # noqa: E402
 from mdbuild.snapshot import build_tables, curve_quotes, dividend_futures, run             # noqa: E402
 from mdbuild.universe import (Curve, convert_universe, instrument, load_curves, load_dividend_futures,  # noqa: E402
                               load_implied_spot,
@@ -361,6 +362,34 @@ class TestDividendFutures(unittest.TestCase):
                                  {"ticker": "ENI IM Equity", "active": True}], [])
             self.assertEqual(load_dividend_futures(path),
                              {"SX5E Index": {"chain": "DEDZ8 Index", "realized": "SX5ED Index"}})
+
+
+class TestOptionRoots(unittest.TestCase):
+    """Main and weekly roots read from the chain; adjusted contracts requested too."""
+
+    def chain(self, *rows):
+        return parse_chain([f"{r} {e} C{k} Equity" for r, e, k in rows])
+
+    def test_ticker_root(self):
+        c = self.chain(("2ENI IM", "12/11/26", 20), ("ENI IM", "12/18/26", 20), ("ENI IM", "03/19/27", 23.555))
+        self.assertEqual(detect_roots(c, "ENI IM Equity"), ("ENI", ["2ENI"]))
+
+    def test_root_not_the_ticker(self):
+        c = self.chain(("2GA FP", "12/11/26", 25), ("GA1 FP", "12/18/26", 25), ("GA1 FP", "01/15/27", 25))
+        self.assertEqual(detect_roots(c, "ENGI FP Equity"), ("GA1", ["2GA"]))
+
+    def test_other_contract_with_monthlies_left_out(self):
+        c = parse_chain(["SPX US 12/18/26 C5000 Index", "SPXW US 12/18/26 C5000 Index",
+                         "SPXW US 12/23/26 C5000 Index", "XSP US 12/18/26 C500 Index"])
+        self.assertEqual(detect_roots(c, "SPX Index"), ("SPX", ["SPXW"]))
+
+    def test_override(self):
+        c = self.chain(("GA1 FP", "12/18/26", 25), ("2GA FP", "12/11/26", 25))
+        self.assertEqual(detect_roots(c, "ENGI FP Equity", {"ENGI FP Equity": "GA1 FP"}), ("GA1", ["2GA"]))
+        self.assertEqual(detect_roots(parse_chain([]), "ENGI FP Equity"), ("ENGI", []))
+
+    def test_adjusted_contracts_requested(self):
+        self.assertNotIn("CHAIN_ADJ_CONTRACT_OVRD", chain_overrides("ENI IM Equity", "20270319", "C", "40%-200%"))
 
 
 class TestSnapshot(unittest.TestCase):

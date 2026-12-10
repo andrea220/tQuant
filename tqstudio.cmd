@@ -1,6 +1,35 @@
 @echo off
+rem tqstudio: starts the web app on this pc with the first Python that exists and has the app's packages
+rem (tensorquant, fastapi, uvicorn), then opens it in the browser. Close this window to stop the app.
+rem A new pc: add its interpreter to the list below (or set TQSTUDIO_PYTHON).
+setlocal EnableDelayedExpansion
+set PORT=8080
 set TF_ENABLE_ONEDNN_OPTS=0
-set VENV=C:\Users\S542279\AppData\Local\Programs\tqenv
+set PYTHONIOENCODING=utf-8
 cd /d "%~dp0"
-"%VENV%\Scripts\python.exe" -m tqstudio --port 8080 --data live
+
+set PY=
+for %%P in (
+    "%TQSTUDIO_PYTHON%"
+    "%LOCALAPPDATA%\Programs\tqenv\Scripts\python.exe"
+    "C:\Users\S542279\AppData\Local\Programs\tqenv\Scripts\python.exe"
+    "C:\dev\virtual_envs\tqenv\Scripts\python.exe"
+    "%~dp0.venv\Scripts\python.exe"
+) do (
+    if not defined PY if not "%%~P"=="" if exist "%%~P" (
+        "%%~P" -c "import importlib.util as u, sys; sys.exit(0 if all(u.find_spec(m) for m in ('tensorquant', 'fastapi', 'uvicorn')) else 1)" >nul 2>&1
+        if !errorlevel! equ 0 (set "PY=%%~P") else (echo   no packages: %%~P)
+    )
+)
+if not defined PY (
+    echo No Python with tensorquant, fastapi and uvicorn found: add this pc's interpreter to tqstudio.cmd
+    pause
+    exit /b 1
+)
+echo Python: %PY%
+
+rem the browser once the app answers (TensorFlow loads first: up to 90 s)
+start "" /min powershell -NoProfile -WindowStyle Hidden -Command "for ($i = 0; $i -lt 90; $i++) { try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://localhost:%PORT% | Out-Null; Start-Process http://localhost:%PORT%; break } catch { Start-Sleep 1 } }"
+
+"%PY%" -m tqstudio --port %PORT% --data live
 pause

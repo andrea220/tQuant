@@ -51,6 +51,11 @@ within +-0.2%.
      dividend sees a forward too high by it (the market keeps only the dividends the listed options price); and a
      check of the projections against the options (a projection the near expiries do not price: flag it in the
      report).
+   - De-Americanization with a cash dividend before the expiry fixed (binomial tree, see the log): ENEL Feb-27
+     -2.88% -> -0.22%, ENGI Jun-27 -4.37% -> -1.61%. Left: ENGI's projected 1.37 for April 2027 against about 1.15
+     in the options (Bloomberg's own option-implied range 1.145-1.153, `BDVD_ALL_PROJECTIONS`); ENEL's January
+     dividend 0.245 priced about 10-15% lower. A candidate for the check of the projections: Bloomberg's
+     option-implied range as a second source.
    - ISP (one snapshot, three weeks old, wide quotes +-0.7%): -5.3% on Dec-26 and -2.6% on Jun-27 between about 0%
      elsewhere, each across a dividend (Nov-26 0.22, May-27 0.222): the options price those dividends lower (about
      0.03 and 0.10). Check again on a full snapshot (the 2026-12-03 ones were downloaded without ISP and MSFT).

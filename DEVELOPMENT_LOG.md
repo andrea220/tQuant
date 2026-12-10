@@ -861,3 +861,27 @@ Order of the refactor: 1. market & time handles → 2. equity (analytic) → 3. 
       SX5E -0.90% -> -0.83% (dividends 886.5 -> 886.4, 1859.7 -> 1859.5 points to 10 years); AAPL, ENI unchanged.
       Test: a 2-year expiry quoted +-0.6 left out (repo of the others 1e-8, smile kept), a wider limit or none keeps
       it.
+- [x] **Option roots from the chain; adjusted contracts kept** (`mdbuild`). ENGI FP had no options: its Euronext
+      options are `GA1` (monthly) and `2GA` (weekly), not `ENGI`. `detect_roots`: the main root is the ticker when it
+      lists the monthly expiries, else the root with the most options on them; weeklies the other roots without a
+      monthly expiry (or named as weeklies: `2ENI`, `SPXW`); a root with its own monthlies (`XSP`) left out;
+      `option_roots` still forces the main one. ENI IM had two expiries (Dec-31, Dec-32): after the special dividend
+      of 2026-12-07 IDEM adjusted every listed series (strikes 23.555, lot 509) and `CHAIN_ADJ_CONTRACT_OVRD = N`
+      dropped them; the filter is gone (prices per share, one share underneath). Chain cache version 6. Snapshot
+      2026-12-10 12:07: ENGI 11 expiries (626 options), ENI 13 (1508). tqstudio: an underlying without a surface
+      clears the smile and ATM charts (they kept the previous underlying's).
+- [x] **American options with a cash dividend before the expiry: binomial tree.** ENGI FP Jun-27 repo -4.37%: the
+      raw parity forward fell with the strike (26.18 at 24 to 25.75 at 28; flat on Mar-27, before the dividend):
+      the in-the-money calls are exercised the day before the 1.37 ex-date (26/04), which Bjerksund-Stensland misses
+      with the dividends as a yield and with the escrowed spot (no early call exercise). `early_exercise_premia`:
+      CRR tree (200 steps) on the escrowed spot, the stock at a node plus the dividends still to come, American vol
+      by secant steps from the Black vol (grid fallback), premium = American - European tree price at that vol;
+      used by `implied_forward` and `build_equity_vol` (premium off the American prices, Black vols) for an
+      American expiry with a cash dividend before it (`cash_dividends`), Bjerksund-Stensland otherwise. ATM call
+      premium of Jun-27 0.38; with the tree the parity is flat in the strike. Snapshot 2026-12-10 12:07 (copy):
+      ENGI Jun-27 -4.37% -> -1.61% (Sep -1.31%, Dec -0.93%: the projection 1.37 against about 1.15 in the options,
+      Bloomberg's option-implied range 1.145-1.153), ENEL Feb-27 -2.88% -> -0.22% (repo -0.2% to -1.4%, smooth),
+      ENI -0.05% to -0.74% -> -0.24% to -0.63%. ENGI surface 12.6 s -> 19.2 s. Tests: American fixture priced on
+      the tree when a dividend falls before the expiry (forward recovered 1e-9), European tree = Black (1e-2 at 200
+      steps), premia recovered from the American prices, deep in-the-money call premium > 0.3, forward recovered
+      1e-8 with both dividend models.
