@@ -135,21 +135,25 @@ async function runInterpolate() {
     const d = await res.json();
     if (!res.ok) throw new Error(d.detail || res.statusText);
     const cell = (v) => (v === null ? "" : v.toFixed(2));
-    const head = `<tr><th>Maturity</th>${d.strikes.map((k) => `<th>${fmtStrike(k)}</th>`).join("")}</tr>`;
-    const body = d.maturities.map((m, i) => `<tr${d.extrapolated[i] ? ' class="extrapolated"' : ""}><td>${m}`
-      + `${d.extrapolated[i] ? " *" : ""}</td>${d.vols[i].map((v) => `<td class="num">${cell(v)}</td>`).join("")}</tr>`)
-      .join("");
+    // strikes in rows, maturities in columns (extrapolated maturities greyed, with a *)
+    const ext = (i) => (d.extrapolated[i] ? ' class="extrapolated"' : "");
+    const head = `<tr><th>Strike</th>${d.maturities.map((m, i) => `<th${ext(i)}>${m}${d.extrapolated[i] ? " *" : ""}</th>`)
+      .join("")}</tr>`;
+    const body = d.strikes.map((k, j) => `<tr><td>${fmtStrike(k)}</td>`
+      + `${d.maturities.map((m, i) => `<td class="num${d.extrapolated[i] ? " extrapolated" : ""}">${cell(d.vols[i][j])}</td>`)
+        .join("")}</tr>`).join("");
     $("eq-int-matrix").innerHTML = `<table class="int-table"><thead>${head}</thead><tbody>${body}</tbody></table>`;
-    // copied with the headers, tab-separated: Maturity and the strikes, then each date and its vols in %
-    state.intCopy = [["Maturity", ...d.strikes.map(fmtStrike)],
-      ...d.maturities.map((m, i) => [m, ...d.vols[i].map(cell)])].map((r) => r.join("\t")).join("\n");
+    // copied with the headers, tab-separated: Strike and the maturities, then each strike and its vols in %
+    state.intCopy = [["Strike", ...d.maturities],
+      ...d.strikes.map((k, j) => [fmtStrike(k), ...d.maturities.map((m, i) => cell(d.vols[i][j]))])]
+      .map((r) => r.join("\t")).join("\n");
     $("eq-int-copy").disabled = false;
     const n = d.extrapolated.filter(Boolean).length;
     $("eq-int-note").textContent = `Implied vols in % of the snapshot's surface (the smiles fitted to the listed options: `
       + `interpolated in time, extrapolated beyond the last listed expiry, ${d.last_expiry}). Strikes absolute, on the `
       + `reference spot of the options (${fmtStrike(d.ref_spot)}).`
       + (n ? ` * ${n} maturit${n > 1 ? "ies" : "y"} after the last listed expiry: extrapolated, no quote behind.` : "");
-    $("eq-int-status").textContent = `${d.maturities.length} maturities x ${d.strikes.length} strikes`;
+    $("eq-int-status").textContent = `${d.strikes.length} strikes x ${d.maturities.length} maturities`;
   } catch (e) {
     $("eq-int-status").innerHTML = `<span class="error">${e.message}</span>`;
   } finally {

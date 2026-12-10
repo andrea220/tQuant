@@ -31,6 +31,8 @@ function invalidate(keepTrade = false) {
   setPriced(false);
   if (!keepTrade && (state.tradeReady || !$("trade-panel").classList.contains("hidden"))) {
     state.tradeReady = false;
+    state.schedule = null;                           // the deal changed: the schedule comes from the generator again
+    state.newRows = [];
     $("trade-panel").classList.add("hidden");
     renderMarketData(null);
   }
@@ -69,8 +71,14 @@ function clearValuation() {
 
 const pct = (x, d = 2) => (x === null || x === undefined ? "" : `${Number(x).toFixed(d)}%`);
 
-async function createTrade() {
-  $("status").textContent = "Building the trade…";
+// "Build trade": the schedule from the generator (edits dropped); after an edit of the table: the same trade with
+// the edited schedule, checked by the server
+async function createTrade(edited = false) {
+  if (!edited) {
+    state.schedule = null;
+    state.newRows = [];
+  }
+  $("status").textContent = edited ? "Checking the edited schedule…" : "Building the trade…";
   try {
     const res = await fetch("/api/tradepad/trade", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(dealRequest()) });
@@ -78,15 +86,7 @@ async function createTrade() {
     if (!res.ok) throw new Error(data.detail || res.statusText);
     $("trade-summary").innerHTML = data.summary.map(([l, v, d]) =>
       `<div><span class="muted">${l}</span><b>${fmtValue(v, d)}</b></div>`).join("");
-    const rows = data.schedule || [];
-    const live = rows.some((r) => r.performance != null || r.outcome);   // a live trade: past fixings and outcomes
-    $("trade-schedule").innerHTML = rows.length ? `<table><thead><tr><th>Fixing Date</th><th>Autocall Date</th>
-      <th>Payment Date</th><th>Coupon Barrier</th><th>Coupon Amount</th><th>Autocall Barrier</th>${
-      live ? "<th>Fixing (% strike)</th><th>Outcome</th>" : ""}</tr></thead><tbody>${
-      rows.map((r) => `<tr><td>${r.fixing_date}</td><td>${r.autocall_date || ""}</td><td>${r.payment_date}</td>
-        <td>${pct(r.coupon_barrier)}</td><td>${pct(r.coupon_amount)}</td><td>${pct(r.autocall_barrier)}</td>${
-        live ? `<td>${r.performance == null ? "" : pct(r.performance)}</td><td>${r.outcome || ""}</td>` : ""}</tr>`).join("")
-    }</tbody></table>` : "";
+    renderSchedule(data.schedule || []);
     renderMarketData(data.market_data);
     $("trade-panel").classList.remove("hidden");
     state.tradeReady = true;
@@ -94,7 +94,99 @@ async function createTrade() {
     $("status").textContent = "";
   } catch (e) {
     $("status").innerHTML = `<span class="error">Error: ${e.message}</span>`;
+    if (edited) {                                  // an edit the server refused: no price until it is fixed
+      state.tradeReady = false;
+      updatePriceButton();
+    }
   }
+}
+
+// the schedule of the trade, editable: dates (yyyy-mm-dd) and levels in %; an empty coupon (barrier and amount) or
+// autocall barrier: no coupon / no autocall on that date. The past observations of a live trade are not editable.
+const SCHEDULE_KEYS = ["fixing_date", "payment_date", "coupon_barrier", "coupon_amount", "autocall_barrier"];
+const cellText = (v, date) => (v === null || v === undefined ? "" : date ? v : Number(v).toFixed(2));
+
+function renderSchedule(rows) {
+  if (rows !== undefined) state.scheduleRows = rows;   // the trade's rows, from the server (sorted by fixing date)
+  rows = state.scheduleRows || [];
+  const added = state.newRows || [];                    // rows added with "+", kept here until complete
+  const live = rows.some((r) => r.performance != null || r.outcome);   // a live trade: past fixings and outcomes
+  const input = (r, i, key, past, isNew) => `<input type="text" class="sched" ${isNew ? "data-new" : "data-row"}="${i}"
+    data-key="${key}"${key.endsWith("date") ? ' size="10" placeholder="yyyy-mm-dd"' : ' size="6" inputmode="decimal"'}${
+    past ? " disabled" : ""} value="${cellText(r[key], key.endsWith("date"))}">`;
+  const cells = (r, i, past, isNew) => `<td>${input(r, i, "fixing_date", past, isNew)}</td><td>${r.autocall_date || ""}</td>
+    <td>${input(r, i, "payment_date", past, isNew)}</td><td>${input(r, i, "coupon_barrier", past, isNew)}</td>
+    <td>${input(r, i, "coupon_amount", past, isNew)}</td><td>${input(r, i, "autocall_barrier", past, isNew)}</td>`;
+  const extra = (r) => (live ? `<td>${r.performance == null ? "" : pct(r.performance)}</td><td>${r.outcome || ""}</td>` : "");
+  $("trade-schedule").innerHTML = rows.length ? `<div class="sched-head"><span class="muted">Schedule: dates and
+    levels editable (% of the strike / notional; empty = no coupon / no autocall on that date)${
+    state.schedule ? " &middot; <b>edited</b>" : ""}</span>${state.schedule || added.length
+    ? '<button type="button" class="link" id="sched-reset">Back to the generated schedule</button>' : ""}</div>
+    <table><thead><tr><th>Fixing Date</th><th>Autocall Date</th>
+      <th>Payment Date</th><th>Coupon Barrier (%)</th><th>Coupon Amount (%)</th><th>Autocall Barrier (%)</th>${
+      live ? "<th>Fixing (% strike)</th><th>Outcome</th>" : ""}<th></th></tr></thead><tbody>${
+      rows.map((r, i) => `<tr>${cells(r, i, r.performance != null || Boolean(r.outcome), false)}${extra(r)}<td></td></tr>`)
+        .join("")}${
+      added.map((r, i) => `<tr class="sched-new">${cells(r, i, false, true)}${live ? "<td></td><td></td>" : ""}
+        <td><button type="button" class="link sched-drop" data-new="${i}" title="Remove this new row">&#x2715;</button>
+        </td></tr>`).join("")
+    }</tbody></table>
+    <button type="button" class="link add-underlying" id="sched-add" title="Add a row to the schedule">+ Add row</button>`
+    : "";
+  $("trade-schedule").querySelectorAll("input.sched").forEach((e) => e.addEventListener("change", scheduleEdited));
+  $("trade-schedule").querySelectorAll(".sched-drop").forEach((b) => b.addEventListener("click", () => {
+    readSchedule();
+    state.newRows.splice(Number(b.dataset.new), 1);
+    renderSchedule();
+    scheduleEdited();
+  }));
+  if ($("sched-add")) {
+    $("sched-add").addEventListener("click", () => {
+      readSchedule();
+      state.newRows = [...(state.newRows || []), {}];
+      renderSchedule();
+      const last = $("trade-schedule").querySelectorAll('tr.sched-new input[data-key="fixing_date"]');
+      if (last.length) last[last.length - 1].focus();
+      scheduleEdited();
+    });
+  }
+  if ($("sched-reset")) $("sched-reset").addEventListener("click", () => { invalidate(true); createTrade(); });
+}
+
+// the table as typed: the trade's rows and the added ones (state.newRows)
+function readSchedule() {
+  const rows = [], added = [];
+  $("trade-schedule").querySelectorAll("input.sched").forEach((e) => {
+    const isNew = e.dataset.new !== undefined;
+    const list = isNew ? added : rows;
+    const i = Number(isNew ? e.dataset.new : e.dataset.row);
+    list[i] = list[i] || {};
+    const text = e.value.trim();
+    list[i][e.dataset.key] = e.dataset.key.endsWith("date") ? text
+      : (text === "" ? null : parseNum(text.replace("%", "")));
+  });
+  state.newRows = added;
+  rows.forEach((r, i) => Object.assign(state.scheduleRows[i], r));   // typed values kept across a redraw
+  return rows;
+}
+
+// a new row is complete with its fixing date and a coupon (barrier and amount) or an autocall barrier; an empty
+// payment date is the fixing date
+const rowComplete = (r) => Boolean(r.fixing_date) && ((r.coupon_barrier != null && r.coupon_amount != null)
+  || r.autocall_barrier != null);
+
+function scheduleEdited() {
+  const rows = readSchedule();
+  invalidate(true);                                 // the price no longer matches: keep the trade
+  if (state.newRows.some((r) => !rowComplete(r))) {   // an added row still to fill: nothing to check yet
+    state.tradeReady = false;
+    updatePriceButton();
+    $("status").textContent = "New row: a fixing date and a coupon (barrier and amount) or an autocall barrier.";
+    return;
+  }
+  state.schedule = [...rows, ...state.newRows.map((r) => ({ ...r, payment_date: r.payment_date || r.fixing_date }))];
+  state.newRows = [];
+  createTrade(true);                                // checked by the server, sorted by fixing date
 }
 
 // ---------- form ----------
@@ -249,7 +341,8 @@ function dealRequest() {
   document.querySelectorAll("#underlyings select").forEach((e) => {          // worst-of: the other underlyings
     if (EXTRA.test(e.id.slice(2))) fields[e.id.slice(2)] = e.value;
   });
-  return { asset_class: state.cls, product: state.product, fields, date: state.date, set: state.set };
+  return { asset_class: state.cls, product: state.product, fields, date: state.date, set: state.set,
+    schedule: state.schedule || null };
 }
 
 let marketTimer = null;
@@ -756,7 +849,7 @@ async function init() {
   $("product").addEventListener("change", () => selectProduct($("product").value));
   $("model").addEventListener("change", showModelFields);
   $("price").addEventListener("click", price);
-  $("create").addEventListener("click", createTrade);
+  $("create").addEventListener("click", () => createTrade());
   document.querySelectorAll("#main-tabs button").forEach((b) => b.addEventListener("click", () => {
     if (!b.disabled) showTab(b.dataset.tab);
   }));

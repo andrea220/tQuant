@@ -355,6 +355,46 @@ def _tickers(f: dict) -> list:
     return tickers
 
 
+def _edited_schedule(rows: list, strike_date: date, end: date) -> tuple:
+    """Coupon and autocall schedules from the schedule table edited by hand (one row per fixing: ``fixing_date``,
+    ``payment_date``, ``coupon_barrier`` and ``coupon_amount`` (both, or neither: no coupon on that date),
+    ``autocall_barrier`` (empty: not an autocall observation); % of the strike / notional).
+
+    Returns:
+        tuple: ``(coupons, autocalls)``: ``[(fixing, payment, amount, barrier)]`` and ``[(fixing, payment, barrier)]``.
+
+    Raises:
+        ValueError: A date that cannot be read, a payment before its fixing, a fixing not after the strike date or
+            after the maturity, the same fixing twice, a coupon barrier without amount (or the reverse), no autocall.
+    """
+    coupons, autocalls, seen = [], [], set()
+    for i, r in enumerate(rows, 1):
+        try:
+            fix, pay = date.fromisoformat(str(r["fixing_date"])), date.fromisoformat(str(r["payment_date"]))
+        except (KeyError, ValueError):
+            raise ValueError(f"schedule row {i}: dates as yyyy-mm-dd") from None
+        if pay < fix:
+            raise ValueError(f"schedule row {i}: payment date {pay} before the fixing date {fix}")
+        if fix > end:
+            raise ValueError(f"schedule row {i}: fixing date {fix} after the maturity {end}")
+        if fix <= strike_date:
+            raise ValueError(f"schedule row {i}: fixing date {fix} not after the strike date {strike_date}")
+        if fix in seen:
+            raise ValueError(f"schedule row {i}: fixing date {fix} twice")
+        seen.add(fix)
+        num = lambda key: None if r.get(key) in (None, "") else float(r[key])  # noqa: E731
+        amount, barrier, autocall = num("coupon_amount"), num("coupon_barrier"), num("autocall_barrier")
+        if (amount is None) != (barrier is None):
+            raise ValueError(f"schedule row {i}: coupon barrier and coupon amount go together (both or neither)")
+        if amount is not None:
+            coupons.append((fix, pay, amount, barrier))
+        if autocall is not None:
+            autocalls.append((fix, pay, autocall))
+    if not autocalls:
+        raise ValueError("schedule: at least one autocall observation (an autocall barrier)")
+    return sorted(coupons), sorted(autocalls)
+
+
 def _autocallable(mkt, f: dict):
     """Phoenix autocallable: coupons on their own schedule (standard or memory), autocall observations from the first
     observation date to maturity, capital-at-risk put (barrier, strike, participation). Struck at the market spot
@@ -379,6 +419,15 @@ def _autocallable(mkt, f: dict):
     if not autocalls or CAL.adjust(first, MF) >= end:
         raise ValueError("the first autocall observation must be before the maturity")
     step = float(f.get("autocall_step", 0.0) or 0.0)                      # step-down, with its floor only then
+    floor = float(f["autocall_floor"]) if step > 0 and f.get("autocall_floor") not in (None, "") else None
+    coupon_payments, coupon_rates, coupon_barriers = coupons, [float(f["coupon"])], [float(f["coupon_barrier"])]
+    autocall_payments, autocall_barriers = autocalls, [float(f["autocall_barrier"])]
+    if f.get("_schedule"):                  # the table edited by hand: its dates and levels, the step-down in them
+        c_rows, a_rows = _edited_schedule(f["_schedule"], strike_date, end)
+        coupons, coupon_payments = [r[0] for r in c_rows], [r[1] for r in c_rows]
+        coupon_rates, coupon_barriers = [r[2] for r in c_rows], [r[3] for r in c_rows]
+        autocalls, autocall_payments = [r[0] for r in a_rows], [r[1] for r in a_rows]
+        autocall_barriers, step, floor = [r[2] for r in a_rows], 0.0, None
     tickers = _tickers(f)
     if len(tickers) > 1:                    # worst-of: in the payment currency, the foreign underlyings quanto
         if _fx_mode(f) == "composite":
@@ -402,13 +451,12 @@ def _autocallable(mkt, f: dict):
         side=SIDES.get(f.get("side"), tq.SwapType.Receiver), **swap,
         strike=strike,
         strike_date=strike_date,
-        coupon_fixing_dates=coupons, coupon_payment_dates=coupons,
-        coupon_rates=[float(f["coupon"])], coupon_barriers=[float(f["coupon_barrier"])],
-        memory=f["coupon_type"] == "Memory", autocall_fixing_dates=autocalls, autocall_payment_dates=autocalls,
-        autocall_barrier=[float(f["autocall_barrier"])], payoff_barrier=float(f["put_barrier"]),
+        coupon_fixing_dates=coupons, coupon_payment_dates=coupon_payments,
+        coupon_rates=coupon_rates, coupon_barriers=coupon_barriers,
+        memory=f["coupon_type"] == "Memory", autocall_fixing_dates=autocalls, autocall_payment_dates=autocall_payments,
+        autocall_barrier=autocall_barriers, payoff_barrier=float(f["put_barrier"]),
         payoff_participation=float(f["put_participation"]) / 100, put_strike=float(f["put_strike"]),
-        underlying=underlying, autocall_step=step, payment_ccy=payment, fx_mode=_fx_mode(f),
-        autocall_floor=float(f["autocall_floor"]) if step > 0 and f.get("autocall_floor") not in (None, "") else None)
+        underlying=underlying, autocall_step=step, payment_ccy=payment, fx_mode=_fx_mode(f), autocall_floor=floor)
 
 
 def _ibor(ccy):
@@ -549,6 +597,8 @@ def _fields(mkt, request: dict) -> tuple:
         raise ValueError(f"unknown product {request.get('asset_class')} / {request.get('product')}")
     fields = {fld["name"]: fld["default"] for fld in spec["fields"]}
     fields.update(request.get("fields", {}))
+    if request.get("schedule"):                    # autocallable: the schedule table edited by hand
+        fields["_schedule"] = request["schedule"]
     if "generator" in fields:                      # swaps: currency and curves from the generator
         generator = swap_generators(mkt).get(fields["generator"])
         if generator is None:
@@ -796,8 +846,8 @@ def describe_trade(mkt: tq.MarketEnvironment, request: dict) -> dict:
                 + (f", step-down {product.autocall_step:g}% per observation"
                    + (f", floor {product.autocall_floor:g}%" if product.autocall_floor is not None else "")
                    if product.autocall_step else ""), None],
-               ["Coupons / autocall dates", f"{len(product.coupon_fixing_dates)} / {len(product.autocall_fixing_dates)}",
-                None],
+               ["Coupons / autocall dates", f"{len(product.coupon_fixing_dates)} / {len(product.autocall_fixing_dates)}"
+                + (" (schedule edited)" if f.get("_schedule") else ""), None],
                ["Side", next(k for k, v in SIDES.items() if v == product.side), None]]
     if isinstance(product, tq.AutocallableSwap):
         summary.append(["Funding leg", f"{product.payment_ccy.name} {product.funding_curve} + "
